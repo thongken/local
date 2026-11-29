@@ -32,7 +32,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 return;
             }
             const strKeys = [
-                'quiztitle', 'questioncount', 'pdfsource', 'uploadnewpdf', 'choosecoursepdf',
+                'quiztitle', 'titlefield', 'questioncount', 'pdfsource', 'uploadnewpdf', 'choosecoursepdf',
                 'nocoursepdfs', 'advancedoptions', 'pagefrom', 'pageto', 'geminimodel',
                 'geminiapikey', 'apikeyplaceholder', 'apikeysystemconfigured', 'apikeysystemonly',
                 'rememberkey', 'generatequiz', 'processingpdf', 'savingquiz', 'retrycreatequiz',
@@ -41,6 +41,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 'unsupportedsource', 'pdfsize',
                 'savetomoodle', 'previewheading', 'refineheading', 'refineplaceholder',
                 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
+                'lecturemessage', 'savelecture', 'lecturecreated', 'viewlecture',
+                'lectureexercises', 'lecturequiz', 'lectureexerciseexpected', 'lectureexercisesolution',
+                'lectureincomplete',
             ];
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
@@ -74,17 +77,22 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     <div class="card-body">
                         <form id="pq-form">
                             <div class="mb-3">
-                                <label class="form-label fw-bold" for="pq-title">${escapeHtml(S.quiztitle)}</label>
+                                <label class="form-label fw-bold" for="pq-title">${escapeHtml(cfg.outputType === 'lecture' ? S.titlefield : S.quiztitle)}</label>
                                 <input type="text" id="pq-title" class="form-control" maxlength="255" required
                                        placeholder="VD: Kiểm tra chương 1 - Giáo trình PDF">
                             </div>
 
-                            <div class="row g-3 mb-3">
+                            <div class="mb-3">
+                                <label class="form-label fw-bold" for="pq-message">${escapeHtml(cfg.outputType === 'lecture' ? S.lecturemessage : S.refineheading)}</label>
+                                <textarea id="pq-message" class="form-control" rows="3" maxlength="1000" placeholder="${escapeHtml(cfg.outputType === 'lecture' ? S.lecturemessage : S.refineplaceholder)}"></textarea>
+                            </div>
+
+                            ${cfg.outputType === 'lecture' ? '' : `<div class="row g-3 mb-3">
                                 <div class="col-md-4">
                                     <label class="form-label fw-bold" for="pq-count">${escapeHtml(S.questioncount)}</label>
                                     <input type="number" id="pq-count" class="form-control" min="1" max="30" value="5" required>
                                 </div>
-                            </div>
+                            </div>`}
 
                             <div class="mb-3">
                                 <label class="form-label fw-bold d-block">${escapeHtml(S.pdfsource)}</label>
@@ -195,11 +203,10 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
 
             function renderSuccess(quiz, meta) {
                 statusBox.innerHTML = `<div class="alert alert-success">
-                    <h5 class="alert-heading mb-2">${escapeHtml(S.quizcreated)}</h5>
+                    <h5 class="alert-heading mb-2">${escapeHtml(cfg.outputType === 'lecture' ? S.lecturecreated : S.quizcreated)}</h5>
                     <div class="d-flex flex-wrap gap-2 mt-2">
-                        <a href="${escapeHtml(quiz.viewurl)}" class="btn btn-primary btn-sm">${escapeHtml(S.viewquiz)}</a>
-                        <a href="${escapeHtml(quiz.editurl)}" class="btn btn-outline-primary btn-sm">${escapeHtml(S.editquestions)}</a>
-                        <a href="${escapeHtml(quiz.settingsurl)}" class="btn btn-outline-secondary btn-sm">${escapeHtml(S.quizsettings)}</a>
+                        <a href="${escapeHtml(quiz.viewurl)}" class="btn btn-primary btn-sm">${escapeHtml(cfg.outputType === 'lecture' ? S.viewlecture : S.viewquiz)}</a>
+                        ${cfg.outputType === 'lecture' ? '' : `<a href="${escapeHtml(quiz.editurl)}" class="btn btn-outline-primary btn-sm">${escapeHtml(S.editquestions)}</a><a href="${escapeHtml(quiz.settingsurl)}" class="btn btn-outline-secondary btn-sm">${escapeHtml(S.quizsettings)}</a>`}
                         <a href="${escapeHtml(quiz.courseurl)}" class="btn btn-link btn-sm">${escapeHtml(S.backtocourse)}</a>
                     </div>
                 </div>`;
@@ -232,12 +239,39 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 const segments = Array.isArray(content.segments) ? content.segments : [];
 
                 let totalQ = 0;
+                let totalExercises = 0;
+                let lectureMissingExercises = false;
                 let segsHtml = '';
                 segments.forEach((seg, i) => {
                     const pageInfo = (seg.page_start || seg.page_end)
                         ? ` (Trang ${seg.page_start || 1}–${seg.page_end || seg.page_start || 1})`
                         : '';
                     let qsHtml = '';
+                    const exercises = Array.isArray(seg.exercises) ? seg.exercises : [];
+                    if (cfg.outputType === 'lecture' && exercises.length === 0) {
+                        lectureMissingExercises = true;
+                    }
+                    let exercisesHtml = '';
+                    const lesson = seg.lesson && typeof seg.lesson === 'object' ? seg.lesson : {};
+                    const examples = Array.isArray(lesson.examples) ? lesson.examples : [];
+                    const takeaways = Array.isArray(lesson.key_takeaways) ? lesson.key_takeaways : [];
+                    const lessonHtml = cfg.outputType === 'lecture' ? `
+                        <div class="alert alert-light border mb-3">
+                            <h6>${escapeHtml(lesson.title || S.lectureexercises)}</h6>
+                            <div class="mb-2">${escapeHtml(lesson.teaching_text || seg.segment_summary || '')}</div>
+                            ${examples.length ? `<h6 class="mt-3">Ví dụ</h6>${examples.map(example => `<div class="mb-2"><strong>${escapeHtml(example.title || '')}</strong><div>${escapeHtml(example.explanation || '')}</div></div>`).join('')}` : ''}
+                            ${takeaways.length ? `<h6 class="mt-3">Điểm cần nhớ</h6><ul>${takeaways.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : ''}
+                        </div>` : '';
+                    exercises.forEach((exercise, j) => {
+                        totalExercises++;
+                        exercisesHtml += `
+                            <div class="border rounded p-3 mb-2">
+                                <h6>${j + 1}. ${escapeHtml(exercise.instruction || '')}</h6>
+                                ${exercise.expected_answer ? `<p class="small mb-1"><strong>${escapeHtml(S.lectureexerciseexpected)}:</strong> ${escapeHtml(exercise.expected_answer)}</p>` : ''}
+                                ${exercise.solution ? `<details><summary>${escapeHtml(S.lectureexercisesolution)}</summary><p class="mt-2 mb-0">${escapeHtml(exercise.solution)}</p></details>` : ''}
+                            </div>
+                        `;
+                    });
                     (seg.quiz || []).forEach((q, j) => {
                         totalQ++;
                         const optsHtml = (q.options || []).map(o => {
@@ -256,7 +290,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         <div class="card mb-3">
                             <div class="card-body">
                                 <h5>${escapeHtml(S.segment)} ${i + 1}${escapeHtml(pageInfo)}</h5>
-                                <p>${escapeHtml(seg.segment_summary || '')}</p>
+                                ${cfg.outputType === 'lecture' ? lessonHtml : `<p>${escapeHtml(seg.segment_summary || '')}</p>`}
+                                ${cfg.outputType === 'lecture' ? `<h6 class="mt-3">${escapeHtml(S.lectureexercises)}</h6>${exercisesHtml}` : ''}
+                                ${cfg.outputType === 'lecture' && (seg.quiz || []).length ? `<h6 class="mt-3">${escapeHtml(S.lecturequiz)}</h6>` : ''}
                                 ${qsHtml}
                             </div>
                         </div>
@@ -272,7 +308,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         <div class="card-body">
                             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                                 <h5 class="mb-0">${escapeHtml(S.previewheading)}</h5>
-                                <button type="button" id="pq-save-moodle-btn" class="btn btn-success">${escapeHtml(S.savetomoodle)} (${totalQ})</button>
+                                 <button type="button" id="pq-save-moodle-btn" class="btn btn-success" ${lectureMissingExercises ? 'disabled' : ''}>${escapeHtml(cfg.outputType === 'lecture' ? S.savelecture : S.savetomoodle)} (${cfg.outputType === 'lecture' ? `${totalExercises} ${escapeHtml(S.lectureexercises)}, ${totalQ} ${escapeHtml(S.lecturequiz)}` : totalQ})</button>
                             </div>
                             <p class="text-muted small mb-3">
                                 Trang: <strong>${rs.total || meta.pagecount || 1}</strong>
@@ -288,16 +324,17 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                                 <button type="button" id="pq-refine-btn" class="btn btn-primary">${escapeHtml(S.refinebutton)}</button>
                             </div>
                             <div id="pq-refine-status" class="mt-2">${refineNotice ? `<div class="alert alert-success py-2 mb-0">${escapeHtml(refineNotice)}</div>` : ''}</div>
+                             ${lectureMissingExercises ? `<div class="alert alert-warning py-2 mb-0 mt-2">${escapeHtml(S.lectureincomplete)}</div>` : ''}
                         </div>
                     </div>
 
-                    <div class="card mb-3">
+                    ${cfg.outputType === 'lecture' ? '' : `<div class="card mb-3">
                         <div class="card-body">
                             <h5>${escapeHtml(S.summary)}</h5>
                             <p>${escapeHtml(sum.short_summary || '')}</p>
                             ${points.length ? `<h6>${escapeHtml(S.mainpoints)}</h6><ul>${points.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
                         </div>
-                    </div>
+                    </div>`}
                     ${segsHtml}
                 `;
 
@@ -339,7 +376,8 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         fd.append('feedback', feedback);
                         fd.append('extractedtext', pendingResult.extractedtext);
                         fd.append('content', JSON.stringify(pendingResult.content));
-                        fd.append('questioncount', String(parseInt(countEl.value, 10) || 5));
+                        fd.append('questioncount', String(countEl ? (parseInt(countEl.value, 10) || 5) : 3));
+                        fd.append('outputtype', cfg.outputType || 'quiz');
                         if (modelEl.value.trim()) {
                             fd.append('model', modelEl.value.trim());
                         }
@@ -380,13 +418,13 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 if (!pendingResult) {
                     return;
                 }
-                showLoading(S.savingquiz);
+                showLoading(cfg.outputType === 'lecture' ? S.savelecture : S.savingquiz);
                 try {
                     const quiz = await Ajax.call([{
-                        methodname: 'local_pdfquiz_create_quiz',
+                        methodname: cfg.outputType === 'lecture' ? 'local_pdfquiz_create_lecture' : 'local_pdfquiz_create_quiz',
                         args: {
                             requestid: pendingResult.requestid,
-                            extractedtext: pendingResult.extractedtext,
+                            ...(cfg.outputType === 'lecture' ? {} : {extractedtext: pendingResult.extractedtext}),
                             content: JSON.stringify(pendingResult.content),
                             pagecount: pendingResult.pagecount || 1,
                         },
@@ -405,7 +443,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 pendingResult = null;
 
                 const title = titleEl.value.trim();
-                const count = parseInt(countEl.value, 10) || 5;
+                const count = countEl ? (parseInt(countEl.value, 10) || 5) : 3;
                 const isCourse = modeCourse.checked;
                 const apiKey = apiKeyEl ? apiKeyEl.value.trim() : '';
 
@@ -465,6 +503,8 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     if (apiKey) {
                         fd.append('apikey', apiKey);
                     }
+                    fd.append('outputtype', cfg.outputType || 'quiz');
+                    fd.append('message', (root.querySelector('#pq-message')?.value || '').trim());
 
                     const resp = await fetch(cfg.prepareUrl, {
                         method: 'POST',

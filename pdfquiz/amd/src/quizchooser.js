@@ -1,35 +1,59 @@
-/** Choose how to create a native Moodle Quiz (Standard vs From PDF file). */
+/** Choose how to create a native Moodle Quiz, preserving all existing modes. */
 define(['core/modal', 'core/modal_events', 'core/templates', 'core/str', 'core/config'],
 function(Modal, ModalEvents, Templates, Str, Config) {
     return {
-        open: async function(originalUrl, activityModal) {
+        open: async function(originalUrl, activityModal, kind = 'quiz') {
             const original = new URL(originalUrl, window.location.href);
             const courseid = Number(original.searchParams.get('id'));
             if (!Number.isInteger(courseid) || courseid < 1) {
                 window.location.href = originalUrl;
                 return;
             }
-            const ids = [
-                'quizchoose', 'quizchoosehelp',
-                'quizmanual', 'quizmanualhelp',
-                'quizpdf', 'quizpdfhelp',
-            ];
-            const strings = await Str.get_strings(ids.map(key => ({key, component: 'local_pdfquiz'})));
-
-            const pdfUrl = new URL(Config.wwwroot + '/local/pdfquiz/quiz.php');
-            pdfUrl.searchParams.set('courseid', courseid);
-            if (original.searchParams.has('sectionid')) {
-                pdfUrl.searchParams.set('sectionid', original.searchParams.get('sectionid'));
-            } else {
+            if (kind === 'lecture') {
+                const ids = ['lecturechoose', 'lecturechoosehelp', 'lecturemanual', 'lecturemanualhelp', 'lecturepdf', 'lecturepdfhelp'];
+                const strings = await Str.get_strings(ids.map(key => ({key, component: 'local_pdfquiz'})));
+                const pdfUrl = new URL(Config.wwwroot + '/local/pdfquiz/lecture.php');
+                pdfUrl.searchParams.set('courseid', courseid);
                 pdfUrl.searchParams.set('section', original.searchParams.get('section') || '0');
+                pdfUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
+                const choices = [
+                    {label: strings[2], description: strings[3], url: original.href},
+                    {label: strings[4], description: strings[5], url: pdfUrl.href},
+                ];
+                const body = await Templates.render('local_pdfquiz/quizchooser', {help: strings[1], choices});
+                const modal = await Modal.create({title: strings[0], body, large: true, removeOnClose: true});
+                activityModal.getRoot().one(ModalEvents.hidden, () => modal.show());
+                activityModal.hide();
+                return;
             }
-            pdfUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
-
-            const choices = [
-                {label: strings[2], description: strings[3], url: original.href},
-                {label: strings[4], description: strings[5], url: pdfUrl.href},
-            ];
-            const body = await Templates.render('local_pdfquiz/quizchooser', {help: strings[1], choices});
+            const modes = ['manual', 'audio', 'record', 'pdf'];
+            const ids = ['quizchoose', 'quizchoosehelp', 'quizmanual', 'quizmanualhelp',
+                'quizdocument', 'quizdocumenthelp', 'quizrecord', 'quizrecordhelp'];
+            const strings = await Str.get_strings([
+                ...ids.map(key => ({key, component: 'local_microlearning'})),
+                {key: 'quizpdf', component: 'local_pdfquiz'},
+                {key: 'quizpdfhelp', component: 'local_pdfquiz'},
+            ]);
+            const choices = modes.map((mode, index) => {
+                const path = mode === 'pdf' ? '/local/pdfquiz/quiz.php' : '/local/microlearning/quiz.php';
+                const url = new URL(Config.wwwroot + path);
+                url.searchParams.set('courseid', courseid);
+                if (original.searchParams.has('sectionid')) {
+                    url.searchParams.set('sectionid', original.searchParams.get('sectionid'));
+                } else {
+                    url.searchParams.set('section', original.searchParams.get('section') || '0');
+                }
+                url.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
+                if (mode === 'audio' || mode === 'record') {
+                    url.searchParams.set('kind', mode);
+                }
+                return {
+                    label: strings[2 + index * 2],
+                    description: strings[3 + index * 2],
+                    url: mode === 'manual' ? original.href : url.href,
+                };
+            });
+            const body = await Templates.render('local_microlearning/quizchooser', {help: strings[1], choices});
             const modal = await Modal.create({title: strings[0], body, large: true, removeOnClose: true});
             // Let the original activity chooser close completely so there is only one modal/focus trap.
             activityModal.getRoot().one(ModalEvents.hidden, () => modal.show());

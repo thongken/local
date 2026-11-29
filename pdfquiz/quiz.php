@@ -9,8 +9,9 @@ $courseid = required_param('courseid', PARAM_INT);
 $section = optional_param('section', 0, PARAM_INT);
 $sectionid = optional_param('sectionid', 0, PARAM_INT);
 $beforemod = optional_param('beforemod', 0, PARAM_INT);
+$outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
 
-$course = quiz_access::course($courseid);
+$course = $outputtype === 'lecture' ? quiz_access::lecture_course($courseid) : quiz_access::course($courseid);
 $section = quiz_access::section_number($course, $sectionid, $section);
 quiz_access::destination($course, $section, $beforemod);
 
@@ -38,10 +39,11 @@ $PAGE->requires->js_call_amd('local_pdfquiz/coursequiz', 'init', [[
     'prepareUrl' => (new moodle_url('/local/pdfquiz/prepare_quiz.php'))->out(false),
     'refineUrl' => (new moodle_url('/local/pdfquiz/refine_pdf.php'))->out(false),
     'sesskey' => sesskey(),
+    'outputType' => $outputtype,
 ]]);
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading(get_string('quizpdf', 'local_pdfquiz'));
+echo $OUTPUT->heading($outputtype === 'lecture' ? get_string('lecturepdf', 'local_pdfquiz') : get_string('quizpdf', 'local_pdfquiz'));
 echo $OUTPUT->notification(get_string('coursequizhelp', 'local_pdfquiz'), 'info', false);
 echo html_writer::div('', 'pdfquiz-app', ['id' => 'pdfquiz-course-app']);
 echo html_writer::tag('noscript', get_string('nojs', 'local_pdfquiz'));

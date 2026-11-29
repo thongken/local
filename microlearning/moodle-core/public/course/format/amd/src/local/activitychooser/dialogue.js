@@ -446,13 +446,13 @@ class ActivityChooserDialogue {
         const targetUrl = this.dialogueDom.getChooserOptionUrl(this.selectedModule);
         const target = new URL(targetUrl, window.location.href);
         // Microlearning customisation: keep other activities on the standard Moodle path.
-        if (target.searchParams.get('add') === 'quiz') {
+        if (target.searchParams.get('add') === 'quiz' || target.searchParams.get('add') === 'lesson') {
             if (this.openingQuizChooser) {
                 return;
             }
             this.openingQuizChooser = true;
             getPlugin('local_microlearning/quizchooser')
-                .then(plugin => plugin.open(targetUrl, this.modal))
+                .then(plugin => plugin.open(targetUrl, this.modal, target.searchParams.get('add') === 'lesson' ? 'lecture' : 'quiz'))
                 // The normal Quiz form remains usable if the optional plugin cannot load.
                 .catch(() => {
                     window.location.href = targetUrl;

@@ -31,6 +31,10 @@ if ($count < 1 || $count > 30) {
 }
 $model = trim(optional_param('model', '', PARAM_TEXT));
 $apikey = trim(optional_param('apikey', '', PARAM_RAW));
+$outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
+if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
+    throw new invalid_parameter_exception('Invalid output type.');
+}
 
 $currentcontent = content_validator::decode($contentjson);
 if (!is_array($currentcontent)) {
@@ -40,6 +44,7 @@ if (!is_array($currentcontent)) {
 $refined = pdf_client::refine_pdf($extractedtext, $currentcontent, $feedback, $count, [
     'api_key' => $apikey,
     'model' => $model,
+    'output_type' => $outputtype,
 ]);
 
 $newcontent = $refined['content'] ?? null;

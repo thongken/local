@@ -2,11 +2,34 @@
 define(['core/modal', 'core/modal_events', 'core/templates', 'core/str', 'core/config'],
 function(Modal, ModalEvents, Templates, Str, Config) {
     return {
-        open: async function(originalUrl, activityModal) {
+        open: async function(originalUrl, activityModal, kind = 'quiz') {
             const original = new URL(originalUrl, window.location.href);
             const courseid = Number(original.searchParams.get('id'));
             if (!Number.isInteger(courseid) || courseid < 1) {
                 window.location.href = originalUrl;
+                return;
+            }
+            if (kind === 'lecture') {
+                const strings = await Str.get_strings([
+                    {key: 'lecturechoose', component: 'local_pdfquiz'},
+                    {key: 'lecturechoosehelp', component: 'local_pdfquiz'},
+                    {key: 'lecturemanual', component: 'local_pdfquiz'},
+                    {key: 'lecturemanualhelp', component: 'local_pdfquiz'},
+                    {key: 'lecturepdf', component: 'local_pdfquiz'},
+                    {key: 'lecturepdfhelp', component: 'local_pdfquiz'},
+                ]);
+                const pdfUrl = new URL(Config.wwwroot + '/local/pdfquiz/lecture.php');
+                pdfUrl.searchParams.set('courseid', courseid);
+                pdfUrl.searchParams.set('section', original.searchParams.get('section') || '0');
+                pdfUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
+                const choices = [
+                    {label: strings[2], description: strings[3], url: original.href},
+                    {label: strings[4], description: strings[5], url: pdfUrl.href},
+                ];
+                const body = await Templates.render('local_microlearning/quizchooser', {help: strings[1], choices});
+                const modal = await Modal.create({title: strings[0], body, large: true, removeOnClose: true});
+                activityModal.getRoot().one(ModalEvents.hidden, () => modal.show());
+                activityModal.hide();
                 return;
             }
             const modes = ['manual', 'audio', 'record', 'pdf'];

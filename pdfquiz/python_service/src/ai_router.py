@@ -41,6 +41,36 @@ Return JSON in this format:
   "key_concepts": ["concept 1", "concept 2"]
 }}"""
 
+LESSON_PROMPT = """You are an experienced university lecturer. Turn the source material below into a detailed, easy-to-understand lesson section for students.
+
+CRITICAL INSTRUCTIONS:
+- Write in the EXACT SAME LANGUAGE as the source content.
+- Teach the concept step by step in plain language, assuming the student is seeing it for the first time.
+- Explain definitions, relationships, purpose, and how to apply the idea in practice.
+- Include concrete, source-grounded examples. If the source contains formulas, explain every symbol and give a simple worked interpretation without inventing unsupported data.
+- Clearly distinguish the source fact from an illustrative example.
+- Do not merely repeat or shorten the source, but keep it focused: normally 4-7 short paragraphs and roughly 250-500 words per section.
+- Prefer familiar words and practical explanations over academic terminology. Explain a technical term immediately when it is first used.
+- Do NOT greet or address students. Start directly with the lesson content. Never write a greeting such as "Chào các em", "Hôm nay chúng ta...", "Các em sẽ...", "Dear students", or any equivalent opening.
+- Do not repeat book titles, page references, or the same conclusion unless they are necessary to understand this section.
+- Do not invent facts, citations, formulas or conclusions that are not supported by the source.
+- For math/physics material without a provided solution, explain the method and reasoning rather than inventing a numerical result.
+- Describe formulas in words and do not use backslash characters inside JSON strings.
+- Output MUST be valid JSON only.
+
+SOURCE CONTENT:
+{content}
+
+Return JSON in this format:
+{{
+  "title": "Clear lesson title",
+  "teaching_text": "Detailed step-by-step explanation in several paragraphs",
+  "examples": [
+    {{"title": "Example title", "explanation": "Detailed example and why it matters"}}
+  ],
+  "key_takeaways": ["Takeaway 1", "Takeaway 2"]
+}}"""
+
 QUIZ_PROMPT = """You are a quiz creation expert. Based on the content, create EXACTLY {num_questions} multiple-choice questions.
 CRITICAL INSTRUCTIONS:
 - You MUST write the questions, options and explanations in the EXACT SAME LANGUAGE as the source content.
@@ -60,6 +90,53 @@ Return JSON in this format:
       "options": {{"A": "Option A", "B": "Option B", "C": "Option C", "D": "Option D"}},
       "correct_answer": "A",
       "explanation": "Short explanation"
+    }}
+  ]
+}}"""
+
+EXERCISE_PROMPT = """You are a university teaching expert. Based only on the source content, create EXACTLY {num_exercises} detailed practice exercises.
+CRITICAL INSTRUCTIONS:
+- Write in the EXACT SAME LANGUAGE as the source content.
+- Exercises must help a student apply the concepts, not repeat the summary.
+- Make every exercise detailed and meaningful: include a realistic context, a clear task, and what the student should show in the answer.
+- Prefer a mix of conceptual explanation, guided application, comparison, interpretation, or a small worked example when supported by the source.
+- Provide a clear step-by-step reference solution that explains the reasoning, not just the final answer. Keep each exercise focused and readable.
+- Do not invent facts, formulas, data or solutions that are not supported by the source.
+- For numerical material without a provided solution, ask for the method or formula instead of inventing a result.
+- Output MUST be valid JSON only.
+
+Content:
+{content}
+
+Return JSON in this format:
+{{
+  "exercises": [
+    {{"instruction": "Exercise instruction", "expected_answer": "What the student should produce", "solution": "Short guidance or answer based on the source"}}
+  ]
+}}"""
+
+LECTURE_QUIZ_PROMPT = """You are an assessment expert supporting a detailed university lesson.
+Decide yourself whether this lesson needs multiple-choice questions and how many are pedagogically useful.
+Usually create 1 or 2 questions for an important concept; create up to 3 only when the source contains several distinct concepts. You may return an empty list when a question would be repetitive or low quality. Never create filler questions.
+
+CRITICAL INSTRUCTIONS:
+- Write in the EXACT SAME LANGUAGE as the source content.
+- Questions must test understanding or application of this section, not trivia or wording copied from the lesson.
+- Every question must have exactly 4 distinct options (A, B, C, D), one correct answer key, and a clear explanation.
+- Do not use facts, formulas or conclusions that are not supported by the source.
+- Output MUST be valid JSON only.
+
+SOURCE CONTENT:
+{content}
+
+Return JSON in this format:
+{{
+  "questions": [
+    {{
+      "question": "Question text?",
+      "options": {{"A": "Option A", "B": "Option B", "C": "Option C", "D": "Option D"}},
+      "correct_answer": "A",
+      "explanation": "Clear explanation"
     }}
   ]
 }}"""
@@ -166,6 +243,15 @@ def generate_summary(text: str, model: str = TEXT_MODEL, api_key: str = "") -> d
     return call_text_llm(SUMMARY_PROMPT.format(content=text[:12000]), model=model, api_key=api_key)
 
 
+def generate_lesson(text: str, model: str = TEXT_MODEL, api_key: str = "") -> dict:
+    return call_text_llm(
+        LESSON_PROMPT.format(content=text[:16000]),
+        model=model,
+        max_tokens=5000,
+        api_key=api_key,
+    )
+
+
 def generate_quiz(text: str, num_questions: int = 5, model: str = TEXT_MODEL, api_key: str = "") -> dict:
     result = call_text_llm(
         QUIZ_PROMPT.format(content=text[:12000], num_questions=num_questions),
@@ -180,6 +266,24 @@ def generate_quiz(text: str, num_questions: int = 5, model: str = TEXT_MODEL, ap
             api_key=api_key,
         )
     return result
+
+
+def generate_exercises(text: str, num_exercises: int = 1, model: str = TEXT_MODEL, api_key: str = "") -> dict:
+    return call_text_llm(
+        EXERCISE_PROMPT.format(content=text[:12000], num_exercises=max(1, min(3, num_exercises))),
+        model=model,
+        max_tokens=3000,
+        api_key=api_key,
+    )
+
+
+def generate_lecture_quiz(text: str, model: str = TEXT_MODEL, api_key: str = "") -> dict:
+    return call_text_llm(
+        LECTURE_QUIZ_PROMPT.format(content=text[:12000]),
+        model=model,
+        max_tokens=2200,
+        api_key=api_key,
+    )
 
 
 def analyze_visual_page(image_bytes: bytes, text: str = "", model: str = VISION_MODEL, api_key: str = "") -> dict:

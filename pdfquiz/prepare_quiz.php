@@ -23,8 +23,13 @@ $pagefrom = optional_param('pagefrom', 0, PARAM_INT);
 $pageto = optional_param('pageto', 0, PARAM_INT);
 $model = trim(optional_param('model', '', PARAM_TEXT));
 $apikey = trim(optional_param('apikey', '', PARAM_RAW));
+$outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
+$usermessage = trim(optional_param('message', '', PARAM_TEXT));
+if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
+    throw new invalid_parameter_exception('Invalid output type.');
+}
 
-$course = quiz_access::course($courseid);
+$course = $outputtype === 'lecture' ? quiz_access::lecture_course($courseid) : quiz_access::course($courseid);
 quiz_access::destination($course, $section, $beforemod);
 quiz_request::validate_settings($title, $count, $key);
 
@@ -114,6 +119,8 @@ try {
         'model' => $model,
         'page_from' => $pagefrom,
         'page_to' => $pageto,
+        'output_type' => $outputtype,
+        'user_message' => $usermessage,
     ]);
 
     $pagecount = max(1, (int)($ai['page_count'] ?? 1));
@@ -127,6 +134,7 @@ try {
         'routing_summary' => $ai['routing_summary'] ?? null,
         'ocr_pages_count' => (int)($ai['ocr_pages_count'] ?? 0),
         'processing_time_seconds' => (float)($ai['processing_time_seconds'] ?? 0),
+        'output_type' => $outputtype,
     ];
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');

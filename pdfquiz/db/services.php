@@ -9,6 +9,13 @@ $functions = [
         'ajax' => true,
         'capabilities' => 'moodle/course:manageactivities,mod/quiz:addinstance,moodle/question:add',
     ],
+    'local_pdfquiz_create_lecture' => [
+        'classname' => 'local_pdfquiz\\external\\create_lecture',
+        'description' => 'Create a Moodle Page lecture from generated PDF content.',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'moodle/course:manageactivities,mod/page:addinstance',
+    ],
     'local_pdfquiz_save_item' => [
         'classname' => 'local_pdfquiz\\external\\save_item',
         'description' => 'Save personal PDF extracted text, summary and quiz to history.',

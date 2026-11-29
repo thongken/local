@@ -12,7 +12,13 @@ $string['quizchoosehelp'] = 'Chọn cách tạo. Cả hai cách đều tạo bà
 $string['quizmanual'] = 'Theo cách thông thường';
 $string['quizmanualhelp'] = 'Tạo bài rồi nhập câu hỏi, chọn từ ngân hàng câu hỏi hoặc nhập bộ câu hỏi.';
 $string['quizpdf'] = 'Từ file PDF';
+$string['lecturepdf'] = 'Từ file PDF thành bài giảng';
 $string['quizpdfhelp'] = 'Tải lên file PDF mới hoặc chọn file PDF đã có sẵn.';
+$string['lecturechoose'] = 'Chọn cách tạo bài giảng';
+$string['lecturechoosehelp'] = 'Tạo bài giảng thủ công hoặc tự động từ PDF.';
+$string['lecturemanual'] = 'Bài giảng thủ công';
+$string['lecturemanualhelp'] = 'Mở biểu mẫu bài giảng chuẩn của Moodle.';
+$string['lecturepdfhelp'] = 'Tạo bài giảng gồm tóm tắt, bài tập và trắc nghiệm từ PDF.';
 
 // Tạo Quiz trong khóa học (Giảng viên).
 $string['coursequiz'] = 'Tạo trắc nghiệm từ file PDF';
@@ -72,6 +78,10 @@ $string['refinebutton'] = 'Chỉnh sửa bằng AI';
 $string['refining'] = 'AI đang chỉnh sửa lại tóm tắt và câu hỏi theo yêu cầu của bạn...';
 $string['refinedsuccess'] = 'AI đã cập nhật xong trong {$a} giây.';
 $string['refineempty'] = 'Hãy nhập yêu cầu chỉnh sửa cho AI.';
+$string['lecturemessage'] = 'Yêu cầu thêm cho bài giảng (không bắt buộc)';
+$string['savelecture'] = 'Lưu thành bài giảng Moodle';
+$string['lecturecreated'] = 'Đã tạo bài giảng';
+$string['viewlecture'] = 'Xem bài giảng';
 $string['quizcreated'] = 'Đã tạo thành công bài Trắc nghiệm Moodle (đang ẩn với sinh viên)!';
 $string['viewquiz'] = 'Xem bài trắc nghiệm';
 $string['editquestions'] = 'Xem / Sửa câu hỏi';

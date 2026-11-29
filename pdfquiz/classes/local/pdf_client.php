@@ -113,6 +113,8 @@ class pdf_client {
             'max_pages' => (string)self::max_pages(),
             'enable_vision' => ($enablevision === false || $enablevision) ? '1' : '0',
             'enable_ocr' => ($enableocr === false || $enableocr) ? '1' : '0',
+            'output_type' => (string)($options['output_type'] ?? 'quiz'),
+            'user_message' => (string)($options['user_message'] ?? ''),
         ];
         if ($apikey !== '') {
             $postfields['api_key'] = $apikey;
@@ -180,6 +182,7 @@ class pdf_client {
             'num_questions' => max(1, min(30, $numquestions)),
             'model' => $model,
             'api_key' => $apikey,
+            'output_type' => (($options['output_type'] ?? 'quiz') === 'lecture') ? 'lecture' : 'quiz',
         ];
         $ch = curl_init(self::base_url() . '/api/v1/refine-pdf');
         curl_setopt_array($ch, [

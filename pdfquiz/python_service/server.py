@@ -13,6 +13,7 @@ Wraps the Process-PDF pipeline:
 
 import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -35,6 +36,9 @@ from src.ai_router import (
     TEXT_MODEL,
     analyze_visual_page,
     generate_quiz,
+    generate_lecture_quiz,
+    generate_lesson,
+    generate_exercises,
     generate_summary,
     refine_summary_and_quiz,
 )
@@ -105,11 +109,82 @@ def _distribute_questions(total: int, num_buckets: int) -> list[int]:
     return [base + (1 if i < rem else 0) for i in range(buckets)]
 
 
+def _normalize_exercises(raw: dict) -> list[dict]:
+    result = []
+    for item in raw.get("exercises", []) if isinstance(raw, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        instruction = str(item.get("instruction", "")).strip()
+        expected = str(item.get("expected_answer", "")).strip()
+        solution = str(item.get("solution", "")).strip()
+        if instruction and expected and solution:
+            result.append({"instruction": instruction, "expected_answer": expected, "solution": solution})
+    return result
+
+
+def _fallback_exercise(source_text: str, section_number: int) -> list[dict]:
+    """Keep a lecture usable when Gemini exhausts quota on one exercise call."""
+    source_excerpt = re.sub(r"\s+", " ", str(source_text or "")).strip()[:500]
+    if not source_excerpt:
+        source_excerpt = "nội dung chính của phần học này"
+    return [{
+        "instruction": (
+            f"Bài tập phần {section_number}: Đọc lại nội dung phần học và giải thích bằng lời của bạn "
+            "khái niệm trọng tâm, mối liên hệ giữa các ý chính và một cách áp dụng vào tình huống thực tế. "
+            "Không chép nguyên văn tài liệu; hãy nêu rõ lý do cho từng ý."
+        ),
+        "expected_answer": "Một câu trả lời có giải thích khái niệm, mối liên hệ và ví dụ áp dụng.",
+        "solution": (
+            "Gợi ý chấm: xác định đúng khái niệm trung tâm, giải thích được bằng ngôn ngữ dễ hiểu, "
+            "liên hệ đúng với nội dung nguồn và đưa ra ví dụ phù hợp. Nội dung nguồn để ôn tập: "
+            + source_excerpt
+        ),
+    }]
+
+
+def _normalize_lesson(raw: dict) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    title = str(raw.get("title", "")).strip()
+    teaching_text = _clean_lecture_text(raw.get("teaching_text", ""))
+    examples = []
+    for item in raw.get("examples", []):
+        if not isinstance(item, dict):
+            continue
+        example_title = str(item.get("title", "")).strip()
+        explanation = _clean_lecture_text(item.get("explanation", ""))
+        if example_title and explanation:
+            examples.append({"title": example_title, "explanation": explanation})
+    takeaways = [_clean_lecture_text(item) for item in raw.get("key_takeaways", []) if _clean_lecture_text(item)]
+    if not title or not teaching_text:
+        return {}
+    return {"title": title, "teaching_text": teaching_text, "examples": examples, "key_takeaways": takeaways}
+
+
+# Gemini may still add a classroom greeting even when the prompt forbids it.
+# Remove that boilerplate deterministically before returning lecture content.
+_LECTURE_GREETING_RE = re.compile(
+    r"(?:\bch\u00e0o\s+(?:c\u00e1c\s+)?em(?:\s+sinh\s+vi\u00ean)?[,:.!-]*\s*"
+    r"|\bh\u00f4m\s+nay\s+(?:ch\u00fang\s+ta|ta)[^.!?\n]*[.!?]\s*"
+    r"|\btrong\s+b\u00e0i\s+h\u1ecdc\s+h\u00f4m\s+nay[^.!?\n]*[.!?]\s*)",
+    re.IGNORECASE,
+)
+
+
+def _clean_lecture_text(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    text = _LECTURE_GREETING_RE.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 @app.get("/health")
 def health() -> dict:
     return {
         "status": "ok",
         "service": "process-pdf",
+        "lecture_pipeline": "all-pages-v2",
         "default_model": os.getenv("PDFQUIZ_MODEL", TEXT_MODEL),
         "has_env_api_key": bool(os.getenv("GEMINI_API_KEY", "").strip()),
         "has_tesseract_ocr": bool(HAS_TESSERACT),
@@ -127,6 +202,8 @@ async def process_pdf_endpoint(
     max_pages: int = Form(100),
     enable_vision: int = Form(1),
     enable_ocr: int = Form(1),
+    output_type: str = Form("quiz"),
+    user_message: str = Form(""),
 ) -> dict:
     if num_questions < 1 or num_questions > 30:
         raise HTTPException(status_code=400, detail="num_questions must be between 1 and 30.")
@@ -183,7 +260,10 @@ async def process_pdf_endpoint(
 
         # Step 3: OpenCV preprocessing + Vision LLM for MIXED / VISUAL_HEAVY pages (capped to avoid runaway latency).
         vision_results = []
-        max_vision_pages = 8
+        # A lecture must cover the whole slide deck. The old cap of 8 visual
+        # pages was acceptable for quiz mode, but silently dropped later slides
+        # from a 24-page lecture.
+        max_vision_pages = total_doc_pages if output_type == "lecture" else 8
         vision_count = 0
         if enable_vision:
             for cp in classified_pages:
@@ -217,6 +297,7 @@ async def process_pdf_endpoint(
                 "page_end": max(pages) if pages else end_p,
             })
 
+        vision_by_page: dict[int, str] = {}
         for vr in vision_results:
             analysis = vr.get("analysis")
             if isinstance(analysis, dict) and analysis.get("page_description"):
@@ -224,11 +305,37 @@ async def process_pdf_endpoint(
                 kps = analysis.get("key_points") or []
                 if isinstance(kps, list) and kps:
                     desc += "\n" + "\n".join(f"- {k}" for k in kps if isinstance(k, str))
+                vision_by_page[int(vr["page_number"])] = desc
                 segment_inputs.append({
                     "text": desc,
                     "page_start": vr["page_number"],
                     "page_end": vr["page_number"],
                 })
+
+        if output_type == "lecture":
+            # Build lecture material page-by-page, then group consecutive pages.
+            # This prevents visual slides after the first text pages from being
+            # lost before Gemini receives them.
+            lecture_pages: list[dict] = []
+            for cp in classified_pages:
+                page_number = int(cp.page_number)
+                parts = []
+                if cp.text and cp.text.strip():
+                    parts.append(cp.text.strip())
+                if page_number in vision_by_page:
+                    parts.append(vision_by_page[page_number])
+                if not parts:
+                    parts.append(
+                        f"Trang {page_number} có nội dung hình ảnh nhưng không trích xuất được văn bản. "
+                        "Không được tự đoán nội dung không nhìn thấy."
+                    )
+                lecture_pages.append({
+                    "text": "\n\n".join(parts),
+                    "page_start": page_number,
+                    "page_end": page_number,
+                })
+            if lecture_pages:
+                segment_inputs = lecture_pages
 
         # Fallback: if pages were MIXED/VISUAL without vision enabled, still use extracted text.
         if not segment_inputs:
@@ -247,9 +354,11 @@ async def process_pdf_endpoint(
             )
 
         extracted_text = "\n\n".join(s["text"] for s in segment_inputs)
+        if output_type == "lecture" and user_message.strip():
+            extracted_text = extracted_text + "\n\nTEACHER'S ADDITIONAL REQUEST (follow only when consistent with the source):\n" + user_message.strip()[:1000]
 
         # Group segments into at most min(num_questions, 6) balanced buckets so LLM calls stay fast & accurate.
-        max_buckets = min(num_questions, 6, len(segment_inputs))
+        max_buckets = min(6 if output_type == "lecture" else num_questions, len(segment_inputs))
         grouped_segments: list[dict] = []
         bucket_size = math.ceil(len(segment_inputs) / max_buckets)
         for i in range(0, len(segment_inputs), bucket_size):
@@ -261,7 +370,9 @@ async def process_pdf_endpoint(
             })
 
         # Step 5: Generate global summary.
-        raw_summary = generate_summary(extracted_text, model=effective_model, api_key=effective_key)
+        raw_summary = ({"short_summary": "", "summary_points": []}
+                       if output_type == "lecture"
+                       else generate_summary(extracted_text, model=effective_model, api_key=effective_key))
         if isinstance(raw_summary, dict) and raw_summary.get("error"):
             raise HTTPException(status_code=502, detail=f"AI Summary failed: {raw_summary['error']}")
 
@@ -280,36 +391,84 @@ async def process_pdf_endpoint(
         else:
             short_summary = extracted_text[:300].strip()
 
-        if not summary_points:
+        if output_type == "lecture":
+            short_summary = ""
+            summary_points = []
+        elif not summary_points:
             summary_points = [short_summary]
 
-        # Step 6: Generate quiz questions distributed across grouped segments.
-        plan = _distribute_questions(num_questions, len(grouped_segments))
+        # Step 6: Generate lecture exercises and quiz questions for every grouped
+        # segment. Lecture question count is decided by Gemini per segment;
+        # num_questions is only used by the quiz workflow.
+        plan = (_distribute_questions(num_questions, len(grouped_segments))
+                if output_type != "lecture" else [])
         segments_out: list[dict] = []
-        for idx, (seg, qcount) in enumerate(zip(grouped_segments, plan)):
-            raw_quiz = generate_quiz(
-                seg["text"],
-                num_questions=qcount,
-                model=effective_model,
-                api_key=effective_key,
-            )
+        for idx, seg in enumerate(grouped_segments):
+            qcount = plan[idx] if idx < len(plan) else 0
+            if output_type == "lecture":
+                raw_lesson = generate_lesson(seg["text"], model=effective_model, api_key=effective_key)
+                lesson = _normalize_lesson(raw_lesson)
+                if not lesson:
+                    raise HTTPException(status_code=502, detail=f"AI returned no valid detailed lesson for section {idx + 1}.")
+                raw_quiz = generate_lecture_quiz(seg["text"], model=effective_model, api_key=effective_key)
+            else:
+                lesson = {}
+                raw_quiz = generate_quiz(
+                    seg["text"],
+                    num_questions=qcount,
+                    model=effective_model,
+                    api_key=effective_key,
+                )
             if isinstance(raw_quiz, dict) and raw_quiz.get("error"):
                 raise HTTPException(status_code=502, detail=f"AI Quiz generation failed: {raw_quiz['error']}")
             qs = _normalize_quiz_items(raw_quiz)
-            if not qs:
+            if output_type != "lecture" and not qs:
                 raise HTTPException(
                     status_code=502,
                     detail=f"AI returned no valid 4-option questions for segment {idx + 1}. Please retry or try another model.",
                 )
             seg_sum = f"Nội dung từ trang {seg['page_start']} đến trang {seg['page_end']}."
-            if idx < len(summary_points):
+            if output_type != "lecture" and idx < len(summary_points):
                 seg_sum = summary_points[idx]
-            segments_out.append({
+            segment_out = {
                 "page_start": seg["page_start"],
                 "page_end": seg["page_end"],
                 "segment_summary": seg_sum,
                 "quiz": qs,
-            })
+            }
+            if output_type == "lecture":
+                segment_out["segment_summary"] = lesson["teaching_text"]
+                raw_exercises = generate_exercises(
+                    seg["text"], num_exercises=2, model=effective_model, api_key=effective_key,
+                )
+                exercises = _normalize_exercises(raw_exercises)
+                if not exercises:
+                    # A 429 can occur after the lesson and quiz calls have
+                    # already succeeded. Do not discard the whole lecture;
+                    # retain one source-grounded exercise for this section.
+                    print(
+                        f"  [Lecture] Exercise generation unavailable for segment {idx + 1}; "
+                        "using deterministic fallback exercise."
+                    )
+                    exercises = _fallback_exercise(seg["text"], idx + 1)
+                segment_out["lesson"] = lesson
+                segment_out["exercises"] = exercises
+            segments_out.append(segment_out)
+
+        covered_pages = set()
+        if output_type == "lecture":
+            expected_pages = set(range(start_p, end_p + 1))
+            for segment in segments_out:
+                covered_pages.update(range(int(segment["page_start"]), int(segment["page_end"]) + 1))
+            missing_pages = sorted(expected_pages - covered_pages)
+            if missing_pages:
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        "Lecture generation did not cover all selected PDF pages. "
+                        f"Missing pages: {missing_pages[:20]}"
+                    ),
+                )
 
         elapsed = round(time.time() - start_time, 2)
         return {
@@ -327,6 +486,14 @@ async def process_pdf_endpoint(
                     "main_points": summary_points,
                 },
                 "segments": segments_out,
+                "output_type": "lecture" if output_type == "lecture" else "quiz",
+                "coverage": {
+                    "page_start": start_p,
+                    "page_end": end_p,
+                    "page_count": end_p - start_p + 1,
+                    "covered_page_count": len(covered_pages) if output_type == "lecture" else None,
+                },
+                "user_message": (user_message or "").strip()[:1000],
             },
         }
     finally:
@@ -344,6 +511,7 @@ class RefineRequest(BaseModel):
     num_questions: int = Field(5, ge=1, le=30)
     model: str = ""
     api_key: str = ""
+    output_type: str = "quiz"
 
 
 @app.post("/api/v1/refine-pdf")
@@ -381,6 +549,7 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
 
     raw_segs = raw.get("segments") if isinstance(raw.get("segments"), list) else []
     orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
+    is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
     segments_out = []
     for idx, seg in enumerate(raw_segs):
         if not isinstance(seg, dict):
@@ -392,12 +561,22 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
         p_start = int(seg.get("page_start") or orig_seg.get("page_start") or 1)
         p_end = int(seg.get("page_end") or orig_seg.get("page_end") or p_start)
         seg_summary = str(seg.get("segment_summary") or orig_seg.get("segment_summary") or f"Trang {p_start}–{p_end}").strip()
-        segments_out.append({
+        segment_out = {
             "page_start": max(1, p_start),
             "page_end": max(1, p_end),
             "segment_summary": seg_summary,
             "quiz": qs,
-        })
+        }
+        if is_lecture:
+            # Refinement revises summary and quiz, so preserve the exercises
+            # already generated for the lecture instead of silently dropping them.
+            lesson = orig_seg.get("lesson", {}) if isinstance(orig_seg, dict) else {}
+            if isinstance(lesson, dict) and lesson:
+                segment_out["lesson"] = lesson
+            exercises = orig_seg.get("exercises", []) if isinstance(orig_seg, dict) else []
+            if isinstance(exercises, list) and exercises:
+                segment_out["exercises"] = exercises
+        segments_out.append(segment_out)
 
     if not segments_out:
         raise HTTPException(status_code=502, detail="AI refinement produced no valid 4-option questions. Please retry.")

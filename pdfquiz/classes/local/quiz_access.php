@@ -19,6 +19,19 @@ class quiz_access {
         return $course;
     }
 
+    public static function lecture_course(int $courseid): \stdClass {
+        global $DB;
+        $course = $DB->get_record('course', ['id' => $courseid], '*', MUST_EXIST);
+        require_login($course);
+        $context = \context_course::instance($courseid);
+        require_capability('moodle/course:manageactivities', $context);
+        require_capability('mod/page:addinstance', $context);
+        if ($courseid == SITEID || !isset(\core\plugininfo\mod::get_enabled_plugins()['page'])) {
+            throw new \moodle_exception('invalidcourseid');
+        }
+        return $course;
+    }
+
     /** Moodle 5.3 uses sectionid in the chooser; older links use a relative section number. */
     public static function section_number(\stdClass $course, int $sectionid, int $legacysection = 0): int {
         global $DB;
