@@ -21,7 +21,7 @@ class create_lecture extends external_api {
 
     public static function execute(int $requestid, string $content, int $pagecount = 1): array {
         $params = self::validate_parameters(self::execute_parameters(), compact('requestid', 'content', 'pagecount'));
-        $request = quiz_request::owned($params['requestid']);
+        $request = quiz_request::owned($params['requestid'], lecture: true);
         self::validate_context(\context_course::instance($request->courseid));
         return lecture_creator::create($params['requestid'], $params['content'], $params['pagecount']);
     }

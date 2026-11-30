@@ -10,19 +10,21 @@ $section = optional_param('section', 0, PARAM_INT);
 $sectionid = optional_param('sectionid', 0, PARAM_INT);
 $beforemod = optional_param('beforemod', 0, PARAM_INT);
 $outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
+$islecture = $outputtype === 'lecture';
 
-$course = $outputtype === 'lecture' ? quiz_access::lecture_course($courseid) : quiz_access::course($courseid);
+$course = $islecture ? quiz_access::lecture_course($courseid) : quiz_access::course($courseid);
 $section = quiz_access::section_number($course, $sectionid, $section);
 quiz_access::destination($course, $section, $beforemod);
 
 $context = context_course::instance($courseid);
+$title = get_string($islecture ? 'lecturepdf' : 'coursequiz', 'local_pdfquiz');
 $PAGE->set_context($context);
 $PAGE->set_course($course);
-$PAGE->set_url('/local/pdfquiz/quiz.php', compact('courseid', 'section', 'beforemod'));
+$PAGE->set_url($islecture ? '/local/pdfquiz/lecture.php' : '/local/pdfquiz/quiz.php', compact('courseid', 'section', 'beforemod'));
 $PAGE->set_pagelayout('incourse');
-$PAGE->set_title(get_string('coursequiz', 'local_pdfquiz'));
+$PAGE->set_title($title);
 $PAGE->set_heading(format_string($course->fullname));
-$PAGE->navbar->add(get_string('coursequiz', 'local_pdfquiz'));
+$PAGE->navbar->add($title);
 
 $maxbytes = min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes, $course->maxbytes));
 
@@ -43,8 +45,8 @@ $PAGE->requires->js_call_amd('local_pdfquiz/coursequiz', 'init', [[
 ]]);
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($outputtype === 'lecture' ? get_string('lecturepdf', 'local_pdfquiz') : get_string('quizpdf', 'local_pdfquiz'));
-echo $OUTPUT->notification(get_string('coursequizhelp', 'local_pdfquiz'), 'info', false);
+echo $OUTPUT->heading(get_string($islecture ? 'lecturepdf' : 'quizpdf', 'local_pdfquiz'));
+echo $OUTPUT->notification(get_string($islecture ? 'lecturecoursehelp' : 'coursequizhelp', 'local_pdfquiz'), 'info', false);
 echo html_writer::div('', 'pdfquiz-app', ['id' => 'pdfquiz-course-app']);
 echo html_writer::tag('noscript', get_string('nojs', 'local_pdfquiz'));
 echo html_writer::link(

@@ -20,7 +20,11 @@ function(Modal, ModalEvents, Templates, Str, Config) {
                 ]);
                 const pdfUrl = new URL(Config.wwwroot + '/local/pdfquiz/lecture.php');
                 pdfUrl.searchParams.set('courseid', courseid);
-                pdfUrl.searchParams.set('section', original.searchParams.get('section') || '0');
+                if (original.searchParams.has('sectionid')) {
+                    pdfUrl.searchParams.set('sectionid', original.searchParams.get('sectionid'));
+                } else {
+                    pdfUrl.searchParams.set('section', original.searchParams.get('section') || '0');
+                }
                 pdfUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
                 const choices = [
                     {label: strings[2], description: strings[3], url: original.href},

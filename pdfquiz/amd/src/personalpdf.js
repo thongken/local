@@ -1,4 +1,4 @@
-/** Student / Personal "PDF to quiz" frontend controller with AI refinement bar. */
+/** Personal PDF tools for practice quizzes and lesson cards. */
 define(['core/ajax', 'core/str'], function(Ajax, Str) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
@@ -12,7 +12,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
     function escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text == null ? '' : String(text);
-        return div.innerHTML;
+        return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
     }
 
     function formatMB(bytes) {
@@ -25,6 +25,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             if (!root) {
                 return;
             }
+            const isLecture = cfg.outputType === 'lecture';
             const strKeys = [
                 'titlefield', 'questioncount', 'pdfsource', 'uploadnewpdf', 'choosecoursepdf',
                 'nocoursepdfs', 'advancedoptions', 'pagefrom', 'pageto', 'geminimodel',
@@ -34,6 +35,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 'unsupportedsource', 'pdfsize', 'open',
                 'refineheading', 'refineplaceholder', 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
             ];
+            if (isLecture) {
+                strKeys.push('lecturegeneratecards', 'lecturecardsunavailable', 'lectureselfstudy');
+            }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
             strKeys.forEach((k, i) => { S[k] = list[i]; });
@@ -64,6 +68,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 <div class="card shadow-sm mb-3">
                     <div class="card-body">
                         <form id="pp-form">
+                            ${isLecture ? '' : `
                             <div class="mb-3">
                                 <label class="form-label fw-bold" for="pp-title">${escapeHtml(S.titlefield)}</label>
                                 <input type="text" id="pp-title" class="form-control" maxlength="255" required
@@ -76,6 +81,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                                     <input type="number" id="pp-count" class="form-control" min="1" max="30" value="5" required>
                                 </div>
                             </div>
+                            `}
 
                             <div class="mb-3">
                                 <label class="form-label fw-bold d-block">${escapeHtml(S.pdfsource)}</label>
@@ -90,12 +96,15 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                             </div>
 
                             <div id="pp-upload-wrap" class="mb-3">
-                                <input type="file" id="pp-file" class="form-control" accept=".pdf,application/pdf">
+                                <input type="file" id="pp-file" class="form-control" accept=".pdf,application/pdf"
+                                       aria-label="${escapeHtml(S.uploadnewpdf)}">
                                 <div class="form-text">PDF (.pdf), tối đa ${maxMB} MB, tối đa ${cfg.maxPages || 100} trang.</div>
                             </div>
 
                             <div id="pp-course-wrap" class="mb-3 d-none">
-                                <select id="pp-course-file" class="form-select">${sourceOptionsHtml}</select>
+                                <select id="pp-course-file" class="form-select" aria-label="${escapeHtml(S.choosecoursepdf)}">
+                                    ${sourceOptionsHtml}
+                                </select>
                             </div>
 
                             ${apiKeyBlock}
@@ -118,11 +127,13 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                                 </div>
                             </details>
 
-                            <button type="submit" id="pp-submit" class="btn btn-primary">${escapeHtml(S.generatepractice)}</button>
+                            <button type="submit" id="pp-submit" class="btn btn-primary">
+                                ${escapeHtml(isLecture ? S.lecturegeneratecards : S.generatepractice)}
+                            </button>
                         </form>
                     </div>
                 </div>
-                <div id="pp-status"></div>
+                <div id="pp-status" aria-live="polite"></div>
                 <div id="pp-result"></div>
             `;
 
@@ -153,12 +164,12 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             modeCourse.addEventListener('change', syncMode);
 
             fileEl.addEventListener('change', () => {
-                if (!titleEl.value.trim() && fileEl.files && fileEl.files[0]) {
+                if (titleEl && !titleEl.value.trim() && fileEl.files && fileEl.files[0]) {
                     titleEl.value = fileEl.files[0].name.replace(/\.pdf$/i, '');
                 }
             });
             courseSelectEl.addEventListener('change', () => {
-                if (!titleEl.value.trim() && courseSelectEl.value) {
+                if (titleEl && !titleEl.value.trim() && courseSelectEl.value) {
                     const found = sources.find(s => String(s.id) === String(courseSelectEl.value));
                     if (found) {
                         titleEl.value = found.filename.replace(/\.pdf$/i, '');
@@ -347,11 +358,14 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
 
             form.addEventListener('submit', async(e) => {
                 e.preventDefault();
+                if (submitBtn.disabled) {
+                    return;
+                }
                 resultBox.innerHTML = '';
                 lastOutput = null;
 
-                const title = titleEl.value.trim();
-                const count = parseInt(countEl.value, 10) || 5;
+                const title = titleEl?.value.trim() || '';
+                const count = countEl ? (parseInt(countEl.value, 10) || 5) : 3;
                 const isCourse = modeCourse.checked;
                 const apiKey = apiKeyEl ? apiKeyEl.value.trim() : '';
 
@@ -363,7 +377,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     }
                 }
 
-                if (!title) {
+                if (titleEl && !title) {
                     titleEl.focus();
                     return;
                 }
@@ -392,6 +406,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     const fd = new FormData();
                     fd.append('sesskey', cfg.sesskey);
                     fd.append('questioncount', String(count));
+                    if (isLecture) {
+                        fd.append('outputtype', 'lecture');
+                    }
                     if (isCourse) {
                         fd.append('sourcefileid', String(courseSelectEl.value));
                     } else {
@@ -420,6 +437,15 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         throw new Error(data.error || data.message || ('HTTP ' + resp.status));
                     }
                     statusBox.innerHTML = '';
+                    if (isLecture) {
+                        if (!data.lecturehtml) {
+                            throw new Error(S.lecturecardsunavailable);
+                        }
+                        const label = (data.filename || '').replace(/\.pdf$/i, '') || S.lectureselfstudy;
+                        resultBox.innerHTML = `<h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(label)}</h3>${data.lecturehtml}`;
+                        resultBox.querySelector('h3').focus();
+                        return;
+                    }
                     lastOutput = {
                         title,
                         extractedtext: data.extractedtext || '',

@@ -1,0 +1,83 @@
+<div class="local-pdfquiz-lecture-cards">
+    {{#hassummary}}
+        <article class="card mb-3">
+            <div class="card-body">
+                <h3 class="h5">{{#str}} summary, local_pdfquiz {{/str}}</h3>
+                {{#summarytext}}<p class="pdfquiz-lecture-text">{{summarytext}}</p>{{/summarytext}}
+                {{#hassummarypoints}}
+                    <ul class="mb-0">
+                        {{#summarypoints}}<li>{{.}}</li>{{/summarypoints}}
+                    </ul>
+                {{/hassummarypoints}}
+            </div>
+        </article>
+    {{/hassummary}}
+    {{#sections}}
+        <article class="card mb-3">
+            <div class="card-body">
+                <h3 class="h5 card-title mb-1">{{title}}</h3>
+                <p class="small text-muted mb-3">{{pages}}</p>
+                {{#excerpt}}<p class="pdfquiz-lecture-text">{{excerpt}}</p>{{/excerpt}}
+                {{#hastakeaways}}
+                    <ul class="mb-3">
+                        {{#takeaways}}<li>{{.}}</li>{{/takeaways}}
+                    </ul>
+                {{/hastakeaways}}
+                {{#hasdetails}}
+                    <details class="mb-2">
+                        <summary>{{#str}} lecturecardreadmore, local_pdfquiz {{/str}}</summary>
+                        {{#text}}<p class="pdfquiz-lecture-text mt-2">{{text}}</p>{{/text}}
+                        {{#hasmoretakeaways}}
+                            <ul>
+                                {{#moretakeaways}}<li>{{.}}</li>{{/moretakeaways}}
+                            </ul>
+                        {{/hasmoretakeaways}}
+                        {{#examples}}
+                            <h4 class="h6">{{title}}</h4>
+                            <p class="pdfquiz-lecture-text">{{explanation}}</p>
+                        {{/examples}}
+                    </details>
+                {{/hasdetails}}
+                {{#hasexercises}}
+                    <details class="mb-2">
+                        <summary>{{#str}} lectureexercises, local_pdfquiz {{/str}}</summary>
+                        <ol class="mt-2">
+                            {{#exercises}}
+                                <li class="mb-2">
+                                    <p class="mb-1 pdfquiz-lecture-text">{{instruction}}</p>
+                                    {{#hasanswer}}
+                                        <details>
+                                            <summary>{{#str}} lectureexercisesolution, local_pdfquiz {{/str}}</summary>
+                                            {{#expected_answer}}<p class="mb-1 pdfquiz-lecture-text">{{expected_answer}}</p>{{/expected_answer}}
+                                            {{#solution}}<p class="pdfquiz-lecture-text">{{solution}}</p>{{/solution}}
+                                        </details>
+                                    {{/hasanswer}}
+                                </li>
+                            {{/exercises}}
+                        </ol>
+                    </details>
+                {{/hasexercises}}
+                {{#hasquiz}}
+                    <details>
+                        <summary>{{#str}} lecturequiz, local_pdfquiz {{/str}}</summary>
+                        <ol class="mt-2">
+                            {{#quiz}}
+                                <li class="mb-3">
+                                    <p class="fw-semibold mb-1">{{question}}</p>
+                                    <ul class="mb-1">
+                                        {{#options}}<li>{{.}}</li>{{/options}}
+                                    </ul>
+                                    <details>
+                                        <summary>{{#str}} showanswer, local_pdfquiz {{/str}}</summary>
+                                        <p class="mb-1">{{correct_answer}}</p>
+                                        <p class="pdfquiz-lecture-text">{{explanation}}</p>
+                                    </details>
+                                </li>
+                            {{/quiz}}
+                        </ol>
+                    </details>
+                {{/hasquiz}}
+            </div>
+        </article>
+    {{/sections}}
+</div>

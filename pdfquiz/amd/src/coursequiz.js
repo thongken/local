@@ -41,7 +41,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 'unsupportedsource', 'pdfsize',
                 'savetomoodle', 'previewheading', 'refineheading', 'refineplaceholder',
                 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
-                'lecturemessage', 'savelecture', 'lecturecreated', 'viewlecture',
+                'lecturemessage', 'lecturegenerate', 'savelecture', 'lecturecreated', 'viewlecture',
                 'lectureexercises', 'lecturequiz', 'lectureexerciseexpected', 'lectureexercisesolution',
                 'lectureincomplete',
             ];
@@ -135,7 +135,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                                 </div>
                             </details>
 
-                            <button type="submit" id="pq-submit" class="btn btn-primary">${escapeHtml(S.generatequiz)}</button>
+                            <button type="submit" id="pq-submit" class="btn btn-primary">
+                                ${escapeHtml(cfg.outputType === 'lecture' ? S.lecturegenerate : S.generatequiz)}
+                            </button>
                         </form>
                     </div>
                 </div>

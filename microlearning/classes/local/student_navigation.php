@@ -37,8 +37,9 @@ class student_navigation {
         $primary->add_node($node, $beforekey);
 
         $pagepath = $PAGE->url->get_path();
+        $pdfpath = (new \moodle_url('/local/pdfquiz/'))->get_path();
         if (str_starts_with($pagepath, $url->get_path()) ||
-                str_starts_with($pagepath, (new \moodle_url('/local/pdfquiz/'))->get_path())) {
+                (str_starts_with($pagepath, $pdfpath) && $pagepath !== $pdfpath . 'lecture_support.php')) {
             $node->make_active();
             $PAGE->set_primary_active_tab(self::KEY);
         }

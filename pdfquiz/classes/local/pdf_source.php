@@ -79,8 +79,8 @@ class pdf_source {
         }
         $coursecontext = $context->get_course_context(true);
         $course = get_course($coursecontext->instanceid);
-        require_login($course, false);
-        get_coursemodule_from_id('resource', $context->instanceid, $course->id, false, MUST_EXIST);
+        $cm = get_coursemodule_from_id('resource', $context->instanceid, $course->id, false, MUST_EXIST);
+        require_login($course, false, $cm);
         require_capability('mod/resource:view', $context);
         self::validate($file->get_filename(), $file->get_mimetype(), $file->get_filesize());
         return $file;

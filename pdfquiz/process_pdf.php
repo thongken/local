@@ -2,6 +2,7 @@
 define('AJAX_SCRIPT', true);
 require_once(__DIR__ . '/../../config.php');
 
+use local_pdfquiz\local\lecture_cards;
 use local_pdfquiz\local\pdf_client;
 use local_pdfquiz\local\pdf_source;
 
@@ -22,6 +23,10 @@ $pagefrom = optional_param('pagefrom', 0, PARAM_INT);
 $pageto = optional_param('pageto', 0, PARAM_INT);
 $model = trim(optional_param('model', '', PARAM_TEXT));
 $apikey = trim(optional_param('apikey', '', PARAM_RAW));
+$outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
+if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
+    throw new invalid_parameter_exception('Invalid output type.');
+}
 
 $tempfile = null;
 try {
@@ -55,10 +60,23 @@ try {
         'model' => $model,
         'page_from' => $pagefrom,
         'page_to' => $pageto,
+        'output_type' => $outputtype,
     ]);
 
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
+    if ($outputtype === 'lecture') {
+        $content = $ai['content'] ?? null;
+        $PAGE->set_context($context);
+        $html = is_array($content) && ($content['output_type'] ?? null) === 'lecture'
+            ? lecture_cards::render($content)
+            : '';
+        if ($html === '') {
+            throw new moodle_exception('lecturecardsunavailable', 'local_pdfquiz');
+        }
+        echo json_encode(['filename' => $filename, 'lecturehtml' => $html], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return;
+    }
     echo json_encode([
         'filename' => $filename,
         'pagecount' => max(1, (int)($ai['page_count'] ?? 1)),

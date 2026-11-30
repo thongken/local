@@ -16,3 +16,13 @@
 .pdfquiz-app .pdfquiz-chip {
     font-size: 0.8rem;
 }
+.local-pdfquiz-lecture-cards {
+    max-width: 980px;
+}
+.local-pdfquiz-lecture-cards summary {
+    cursor: pointer;
+}
+.local-pdfquiz-lecture-cards .pdfquiz-lecture-text {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}

@@ -3,6 +3,22 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['pluginname'] = 'PDF Quiz AI';
 $string['studentnav'] = 'AI hỗ trợ học tập';
+$string['lecturestudentnav'] = 'Hỗ trợ bài giảng';
+$string['lectureselfstudy'] = 'Tự học từ PDF';
+$string['lecturecoursepublished'] = 'Bài giảng trong khóa học';
+$string['lecturenocoursepublished'] = 'Chưa có bài giảng từ PDF được công bố trong các khóa học của bạn.';
+$string['lecturebacktolibrary'] = 'Về Hỗ trợ bài giảng';
+$string['lectureunavailable'] = 'Bài giảng này hiện chưa có hoặc bạn không có quyền xem.';
+$string['lecturegeneratecards'] = 'Tạo thẻ bài học';
+$string['lecturecardsunavailable'] = 'AI chưa tạo được thẻ bài học từ tệp này. Hãy thử lại hoặc chọn một khoảng trang ngắn hơn.';
+$string['lecturecardpage'] = 'Trang {$a}';
+$string['lecturecardpages'] = 'Trang {$a->first}–{$a->last}';
+$string['lecturecardreadmore'] = 'Đọc lời giải thích và ví dụ';
+$string['lecturelegacyreadmore'] = 'Đọc giải thích và xem bài tập';
+$string['lectureexercises'] = 'Bài tập';
+$string['lecturequiz'] = 'Câu hỏi ôn tập';
+$string['lectureexerciseexpected'] = 'Đáp án mong đợi';
+$string['lectureexercisesolution'] = 'Lời giải tham khảo';
 $string['pdfquiz:viewstudentnavigation'] = 'Hiển thị liên kết AI hỗ trợ học tập trên thanh điều hướng';
 $string['pdfquiz:use'] = 'Sử dụng PDF Quiz AI (PDF thành quiz và lịch sử cá nhân)';
 
@@ -79,7 +95,9 @@ $string['refining'] = 'AI đang chỉnh sửa lại tóm tắt và câu hỏi th
 $string['refinedsuccess'] = 'AI đã cập nhật xong trong {$a} giây.';
 $string['refineempty'] = 'Hãy nhập yêu cầu chỉnh sửa cho AI.';
 $string['lecturemessage'] = 'Yêu cầu thêm cho bài giảng (không bắt buộc)';
-$string['savelecture'] = 'Lưu thành bài giảng Moodle';
+$string['lecturegenerate'] = 'Tạo bài giảng từ PDF';
+$string['lecturecoursehelp'] = 'Xem trước nội dung rồi công bố. Học viên có quyền xem sẽ thấy bài giảng trong mục Hỗ trợ bài giảng.';
+$string['savelecture'] = 'Công bố bài giảng';
 $string['lecturecreated'] = 'Đã tạo bài giảng';
 $string['viewlecture'] = 'Xem bài giảng';
 $string['quizcreated'] = 'Đã tạo thành công bài Trắc nghiệm Moodle (đang ẩn với sinh viên)!';

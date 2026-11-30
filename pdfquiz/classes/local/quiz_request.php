@@ -7,10 +7,14 @@ defined('MOODLE_INTERNAL') || die();
 class quiz_request {
     public const TABLE = 'local_pdfquiz_quizreq';
 
-    public static function owned(int $id): \stdClass {
+    public static function owned(int $id, bool $lecture = false): \stdClass {
         global $DB, $USER;
         $request = $DB->get_record(self::TABLE, ['id' => $id, 'userid' => $USER->id], '*', MUST_EXIST);
-        quiz_access::course($request->courseid);
+        if ($lecture) {
+            quiz_access::lecture_course($request->courseid);
+        } else {
+            quiz_access::course($request->courseid);
+        }
         return $request;
     }
 

@@ -3,6 +3,18 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['pluginname'] = 'PDF Quiz AI';
 $string['studentnav'] = 'AI study assistant';
+$string['lecturestudentnav'] = 'Lecture support';
+$string['lectureselfstudy'] = 'Study from a PDF';
+$string['lecturecoursepublished'] = 'Course lectures';
+$string['lecturenocoursepublished'] = 'There are no published PDF lectures in your courses yet.';
+$string['lecturebacktolibrary'] = 'Back to Lecture support';
+$string['lectureunavailable'] = 'This lecture is unavailable or you do not have access to it.';
+$string['lecturegeneratecards'] = 'Create lesson cards';
+$string['lecturecardsunavailable'] = 'No lesson cards could be generated from this file. Try again or choose a shorter page range.';
+$string['lecturecardpage'] = 'Page {$a}';
+$string['lecturecardpages'] = 'Pages {$a->first}–{$a->last}';
+$string['lecturecardreadmore'] = 'Read the explanation and examples';
+$string['lecturelegacyreadmore'] = 'Read the explanation and view exercises';
 $string['pdfquiz:viewstudentnavigation'] = 'Show the AI study assistant link in primary navigation';
 $string['pdfquiz:use'] = 'Use PDF Quiz AI (PDF to quiz and personal history)';
 
@@ -79,7 +91,9 @@ $string['refining'] = 'AI is revising the summary and quiz based on your request
 $string['refinedsuccess'] = 'Updated by AI in {$a}s.';
 $string['refineempty'] = 'Please enter your revision instruction for AI.';
 $string['lecturemessage'] = 'Additional lecture instructions (optional)';
-$string['savelecture'] = 'Save as Moodle lecture';
+$string['lecturegenerate'] = 'Create lecture from PDF';
+$string['lecturecoursehelp'] = 'Preview and publish the lecture. Learners with access will find it under Lecture support.';
+$string['savelecture'] = 'Publish lecture';
 $string['lecturecreated'] = 'Lecture created';
 $string['viewlecture'] = 'View lecture';
 $string['lectureexercises'] = 'Exercises';
