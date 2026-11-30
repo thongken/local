@@ -22,6 +22,7 @@
 .local-pdfquiz-lecture-cards summary {
     cursor: pointer;
 }
+.pdfquiz-app .pdfquiz-lecture-text,
 .local-pdfquiz-lecture-cards .pdfquiz-lecture-text {
     white-space: pre-line;
     overflow-wrap: anywhere;

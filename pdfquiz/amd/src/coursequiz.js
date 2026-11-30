@@ -1,5 +1,5 @@
 /** Teacher course PDF-to-Quiz frontend controller with AI preview & refinement before saving to Moodle. */
-define(['core/ajax', 'core/str'], function(Ajax, Str) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax, Str, LectureEditor) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -31,6 +31,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             if (!root) {
                 return;
             }
+            const isLecture = cfg.outputType === 'lecture';
             const strKeys = [
                 'quiztitle', 'titlefield', 'questioncount', 'pdfsource', 'uploadnewpdf', 'choosecoursepdf',
                 'nocoursepdfs', 'advancedoptions', 'pagefrom', 'pageto', 'geminimodel',
@@ -45,6 +46,14 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 'lectureexercises', 'lecturequiz', 'lectureexerciseexpected', 'lectureexercisesolution',
                 'lectureincomplete',
             ];
+            if (isLecture) {
+                strKeys.push(
+                    'lecturepreviewheading', 'lectureeditbutton', 'lectureeditapply', 'lectureeditcancel',
+                    'lectureeditapplied', 'lectureeditmainpoints', 'lectureedittext', 'lectureedittakeaways',
+                    'lectureeditexamples', 'lectureeditinstruction', 'lectureeditquestion', 'lectureeditoption',
+                    'lectureeditcorrectanswer', 'lectureeditselectanswer', 'lectureeditrequired', 'lectureedituniqueoptions',
+                );
+            }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
             strKeys.forEach((k, i) => { S[k] = list[i]; });
@@ -54,6 +63,8 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             const savedKey = cfg.allowUserKey ? (window.localStorage.getItem(KEY_STORAGE) || '') : '';
 
             let pendingResult = null;
+            let editingLecture = false;
+            let busy = false;
 
             const sourceOptionsHtml = sources.length
                 ? sources.map(s => `<option value="${s.id}">${escapeHtml(s.label)}</option>`).join('')
@@ -213,7 +224,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     </div>
                 </div>`;
 
-                if (meta && meta.content) {
+                if (isLecture) {
+                    resultBox.replaceChildren();
+                } else if (meta && meta.content) {
                     const rs = meta.routing_summary || {};
                     const sum = meta.content.summary || {};
                     const points = Array.isArray(sum.main_points) ? sum.main_points : [];
@@ -239,6 +252,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 const sum = content.summary || {};
                 const points = Array.isArray(sum.main_points) ? sum.main_points : [];
                 const segments = Array.isArray(content.segments) ? content.segments : [];
+                const showSummary = !isLecture || sum.short_summary || points.length;
 
                 let totalQ = 0;
                 let totalExercises = 0;
@@ -260,7 +274,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     const lessonHtml = cfg.outputType === 'lecture' ? `
                         <div class="alert alert-light border mb-3">
                             <h6>${escapeHtml(lesson.title || S.lectureexercises)}</h6>
-                            <div class="mb-2">${escapeHtml(lesson.teaching_text || seg.segment_summary || '')}</div>
+                            <div class="mb-2 pdfquiz-lecture-text">${escapeHtml(lesson.teaching_text || seg.segment_summary || '')}</div>
                             ${examples.length ? `<h6 class="mt-3">Ví dụ</h6>${examples.map(example => `<div class="mb-2"><strong>${escapeHtml(example.title || '')}</strong><div>${escapeHtml(example.explanation || '')}</div></div>`).join('')}` : ''}
                             ${takeaways.length ? `<h6 class="mt-3">Điểm cần nhớ</h6><ul>${takeaways.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : ''}
                         </div>` : '';
@@ -309,8 +323,11 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     <div class="card mb-3 border-primary pdfquiz-refine-bar">
                         <div class="card-body">
                             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-                                <h5 class="mb-0">${escapeHtml(S.previewheading)}</h5>
-                                 <button type="button" id="pq-save-moodle-btn" class="btn btn-success" ${lectureMissingExercises ? 'disabled' : ''}>${escapeHtml(cfg.outputType === 'lecture' ? S.savelecture : S.savetomoodle)} (${cfg.outputType === 'lecture' ? `${totalExercises} ${escapeHtml(S.lectureexercises)}, ${totalQ} ${escapeHtml(S.lecturequiz)}` : totalQ})</button>
+                                <h5 class="mb-0">${escapeHtml(isLecture ? S.lecturepreviewheading : S.previewheading)}</h5>
+                                <div class="d-flex flex-wrap gap-2">
+                                    ${isLecture ? `<button type="button" id="pq-edit-lecture-btn" class="btn btn-outline-primary">${escapeHtml(S.lectureeditbutton)}</button>` : ''}
+                                    <button type="button" id="pq-save-moodle-btn" class="btn btn-success" ${lectureMissingExercises ? 'disabled' : ''}>${escapeHtml(isLecture ? S.savelecture : S.savetomoodle)} (${isLecture ? `${totalExercises} ${escapeHtml(S.lectureexercises)}, ${totalQ} ${escapeHtml(S.lecturequiz)}` : totalQ})</button>
+                                </div>
                             </div>
                             <p class="text-muted small mb-3">
                                 Trang: <strong>${rs.total || meta.pagecount || 1}</strong>
@@ -330,18 +347,37 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         </div>
                     </div>
 
-                    ${cfg.outputType === 'lecture' ? '' : `<div class="card mb-3">
+                    ${showSummary ? `<div class="card mb-3">
                         <div class="card-body">
                             <h5>${escapeHtml(S.summary)}</h5>
-                            <p>${escapeHtml(sum.short_summary || '')}</p>
+                            <p class="pdfquiz-lecture-text">${escapeHtml(sum.short_summary || '')}</p>
                             ${points.length ? `<h6>${escapeHtml(S.mainpoints)}</h6><ul>${points.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
                         </div>
-                    </div>`}
+                    </div>` : ''}
                     ${segsHtml}
                 `;
 
                 const saveMoodleBtn = resultBox.querySelector('#pq-save-moodle-btn');
                 saveMoodleBtn.addEventListener('click', () => saveQuizToMoodle());
+                const editLectureBtn = resultBox.querySelector('#pq-edit-lecture-btn');
+                editLectureBtn?.addEventListener('click', () => {
+                    if (busy || !pendingResult) {
+                        return;
+                    }
+                    editingLecture = true;
+                    submitBtn.disabled = true;
+                    statusBox.replaceChildren();
+                    const closeEditor = updated => {
+                        if (updated) {
+                            meta.content = updated;
+                        }
+                        editingLecture = false;
+                        submitBtn.disabled = false;
+                        renderPreview(meta, updated ? S.lectureeditapplied : refineNotice);
+                        resultBox.querySelector('#pq-edit-lecture-btn').focus();
+                    };
+                    LectureEditor.open(resultBox, content, S, closeEditor, () => closeEditor());
+                });
 
                 const refineInput = resultBox.querySelector('#pq-refine-input');
                 const refineBtn = resultBox.querySelector('#pq-refine-btn');
@@ -356,6 +392,9 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 });
 
                 async function handleRefine() {
+                    if (busy || editingLecture) {
+                        return;
+                    }
                     const feedback = refineInput.value.trim();
                     if (!feedback) {
                         refineStatus.innerHTML = `<div class="alert alert-warning py-2 mb-0">${escapeHtml(S.refineempty)}</div>`;
@@ -365,8 +404,13 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     if (!pendingResult) {
                         return;
                     }
+                    busy = true;
+                    submitBtn.disabled = true;
                     refineBtn.disabled = true;
                     saveMoodleBtn.disabled = true;
+                    if (editLectureBtn) {
+                        editLectureBtn.disabled = true;
+                    }
                     refineStatus.innerHTML = `<div class="alert alert-info py-2 mb-0 pdfquiz-progress">
                         <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
                         <span>${escapeHtml(S.refining)}</span>
@@ -400,10 +444,16 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         const notice = S.refinedsuccess.replace('{$a}', refined.processing_time_seconds || 0);
                         renderPreview(pendingResult, notice);
                     } catch (err) {
-                        refineBtn.disabled = false;
-                        saveMoodleBtn.disabled = false;
                         const msg = (err && (err.message || err.error)) || 'Refinement failed.';
                         refineStatus.innerHTML = `<div class="alert alert-danger py-2 mb-0">${escapeHtml(msg)}</div>`;
+                    } finally {
+                        busy = false;
+                        submitBtn.disabled = false;
+                        refineBtn.disabled = false;
+                        saveMoodleBtn.disabled = lectureMissingExercises;
+                        if (editLectureBtn) {
+                            editLectureBtn.disabled = false;
+                        }
                     }
                 }
 
@@ -417,9 +467,15 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             }
 
             async function saveQuizToMoodle() {
-                if (!pendingResult) {
+                if (!pendingResult || busy || editingLecture) {
                     return;
                 }
+                busy = true;
+                submitBtn.disabled = true;
+                const enabled = resultBox.querySelectorAll(
+                    '#pq-save-moodle-btn:not(:disabled), #pq-edit-lecture-btn:not(:disabled), #pq-refine-btn:not(:disabled)',
+                );
+                enabled.forEach(button => { button.disabled = true; });
                 showLoading(cfg.outputType === 'lecture' ? S.savelecture : S.savingquiz);
                 try {
                     const quiz = await Ajax.call([{
@@ -436,11 +492,18 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 } catch (err) {
                     const msg = (err && (err.message || err.error)) || 'Failed to save Quiz in Moodle.';
                     showError(msg, true);
+                } finally {
+                    busy = false;
+                    submitBtn.disabled = false;
+                    enabled.forEach(button => { button.disabled = false; });
                 }
             }
 
             form.addEventListener('submit', async(e) => {
                 e.preventDefault();
+                if (busy || editingLecture || submitBtn.disabled) {
+                    return;
+                }
                 resultBox.innerHTML = '';
                 pendingResult = null;
 
