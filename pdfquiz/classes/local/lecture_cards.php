@@ -3,9 +3,9 @@ namespace local_pdfquiz\local;
 
 defined('MOODLE_INTERNAL') || die();
 
-/** Render a PDF lecture as a set of reading and practice cards. */
+/** Render a lecture as a set of reading and practice cards. */
 class lecture_cards {
-    public static function render(array $content): string {
+    public static function render(array $content, bool $audio = false): string {
         global $OUTPUT;
 
         $sections = [];
@@ -23,14 +23,24 @@ class lecture_cards {
             if ($text === '' && !$takeaways && !$examples && !$exercises && !$quiz) {
                 continue;
             }
-            $first = max(1, (int)($segment['page_start'] ?? 1));
-            $last = max($first, (int)($segment['page_end'] ?? $first));
+            $sectionsummary = '';
+            if ($audio) {
+                $start = self::text($segment['start_time'] ?? '');
+                $end = self::text($segment['end_time'] ?? '');
+                $source = $start !== '' && $end !== '' ? "$start – $end" : '';
+                $sectionsummary = self::text($segment['segment_summary'] ?? '');
+            } else {
+                $first = max(1, (int)($segment['page_start'] ?? 1));
+                $last = max($first, (int)($segment['page_end'] ?? $first));
+                $source = $first === $last
+                    ? get_string('lecturecardpage', 'local_pdfquiz', $first)
+                    : get_string('lecturecardpages', 'local_pdfquiz', (object)['first' => $first, 'last' => $last]);
+            }
             $sections[] = [
                 'title' => self::text($lesson['title'] ?? '') ?:
                     get_string('segment', 'local_pdfquiz') . ' ' . (count($sections) + 1),
-                'pages' => $first === $last
-                    ? get_string('lecturecardpage', 'local_pdfquiz', $first)
-                    : get_string('lecturecardpages', 'local_pdfquiz', (object)['first' => $first, 'last' => $last]),
+                'source' => $source,
+                'sectionsummary' => $sectionsummary !== $text ? $sectionsummary : '',
                 'takeaways' => array_slice($takeaways, 0, 3),
                 'hastakeaways' => (bool)$takeaways,
                 'excerpt' => !$takeaways && $text !== ''

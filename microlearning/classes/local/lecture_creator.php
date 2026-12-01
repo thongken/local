@@ -29,7 +29,7 @@ class lecture_creator {
             if (!class_exists('local_pdfquiz\\local\\lecture_cards')) {
                 throw new \moodle_exception('lectureunavailable', 'local_microlearning');
             }
-            $html = \local_pdfquiz\local\lecture_cards::render($content);
+            $html = \local_pdfquiz\local\lecture_cards::render($content, audio: true);
             if ($html === '') throw new \invalid_parameter_exception('Invalid generated lecture content.');
             $transaction = $DB->start_delegated_transaction();
             [, , , , $data] = prepare_new_moduleinfo_data($course, 'page', $request->sectionnum);

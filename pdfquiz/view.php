@@ -1,6 +1,7 @@
 <?php
 require_once(__DIR__ . '/../../config.php');
 
+use local_pdfquiz\local\lecture_cards;
 use local_pdfquiz\local\visibility;
 
 require_login();
@@ -9,19 +10,22 @@ require_capability('local/pdfquiz:use', $context);
 
 $id = required_param('id', PARAM_INT);
 $item = $DB->get_record('local_pdfquiz_items', ['id' => $id], '*', MUST_EXIST);
-if (!visibility::can_view($item, (int)$USER->id)) {
+$isowner = (int)$item->userid === (int)$USER->id;
+$islecture = $item->outputtype === 'lecture';
+if ($islecture ? !$isowner : !visibility::can_view($item, (int)$USER->id)) {
     throw new moodle_exception('noaccess', 'local_pdfquiz');
 }
-$isowner = ((int)$item->userid === (int)$USER->id);
 $content = json_decode($item->content, true);
 if (!is_array($content)) {
     $content = [];
 }
 
+$params = $islecture ? ['output' => 'lecture'] : [];
 $PAGE->set_context($context);
-$PAGE->set_url('/local/pdfquiz/view.php', ['id' => $id]);
+$PAGE->set_url('/local/pdfquiz/view.php', ['id' => $id] + $params);
 $PAGE->set_title(s($item->title));
 $PAGE->set_heading(s($item->title));
+$historyurl = new moodle_url('/local/pdfquiz/history.php', $params);
 
 echo $OUTPUT->header();
 
@@ -32,11 +36,18 @@ if ($owner && !$isowner) {
     $meta = fullname($owner) . ' · ' . $meta;
 }
 echo html_writer::tag('p', s($meta), ['class' => 'text-muted']);
+if ($islecture) {
+    echo html_writer::link($historyurl, get_string('lecturehistory', 'local_pdfquiz'), ['class' => 'btn btn-secondary mb-3']);
+    $cards = lecture_cards::render($content);
+    echo $cards !== '' ? $cards : $OUTPUT->notification(get_string('lecturecardsunavailable', 'local_pdfquiz'), 'info');
+    echo $OUTPUT->footer();
+    return;
+}
 if ($isowner) {
     echo html_writer::link(new moodle_url('/local/pdfquiz/edit.php', ['id' => $id]),
         get_string('edit', 'local_pdfquiz'), ['class' => 'btn btn-primary mb-3 me-2']);
 }
-echo html_writer::link(new moodle_url('/local/pdfquiz/history.php'),
+echo html_writer::link($historyurl,
     get_string('history', 'local_pdfquiz'), ['class' => 'btn btn-secondary mb-3']);
 
 $sum = $content['summary'] ?? [];

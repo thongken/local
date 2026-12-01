@@ -25,6 +25,8 @@ class provider implements
             'title' => 'privacy:metadata:title',
             'transcript' => 'privacy:metadata:transcript',
             'content' => 'privacy:metadata:content',
+            'outputtype' => 'privacy:metadata:outputtype',
+            'lecturehash' => 'privacy:metadata:lecturehash',
             'visibility' => 'privacy:metadata:visibility',
             'timecreated' => 'privacy:metadata:timecreated',
         ], 'privacy:metadata:table');
@@ -114,6 +116,7 @@ class provider implements
                     'title' => $i->title,
                     'transcript' => $i->transcript,
                     'content' => $i->content,
+                    'outputtype' => $i->outputtype,
                     'visibility' => $i->visibility,
                     'timecreated' => \core_privacy\local\request\transform::datetime($i->timecreated),
                     'timemodified' => \core_privacy\local\request\transform::datetime($i->timemodified),

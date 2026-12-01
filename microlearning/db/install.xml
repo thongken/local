@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/microlearning/db" VERSION="2026112300" COMMENT="XMLDB file for local_microlearning"
+<XMLDB PATH="local/microlearning/db" VERSION="2026120200" COMMENT="XMLDB file for local_microlearning"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd">
   <TABLES>
-    <TABLE NAME="local_microlearning_items" COMMENT="Lich su transcript + summary + quiz do nguoi dung tao">
+    <TABLE NAME="local_microlearning_items" COMMENT="Personal quiz and lecture history from audio and recordings">
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="outputtype" TYPE="char" LENGTH="10" NOTNULL="true" DEFAULT="quiz" SEQUENCE="false"/>
+        <FIELD NAME="lecturehash" TYPE="char" LENGTH="64" NOTNULL="false" SEQUENCE="false" COMMENT="Hash used to retry a lecture save without duplicates"/>
         <FIELD NAME="kind" TYPE="char" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="audio | record"/>
         <FIELD NAME="title" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="transcript" TYPE="text" LENGTH="big" NOTNULL="true" SEQUENCE="false"/>
-        <FIELD NAME="content" TYPE="text" LENGTH="big" NOTNULL="true" SEQUENCE="false" COMMENT="JSON summary + segments + quiz"/>
+        <FIELD NAME="content" TYPE="text" LENGTH="big" NOTNULL="true" SEQUENCE="false" COMMENT="Structured quiz or lecture JSON"/>
         <FIELD NAME="durationsec" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="visibility" TYPE="char" LENGTH="10" NOTNULL="true" DEFAULT="private" SEQUENCE="false" COMMENT="private | group | course | public"/>
         <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
@@ -25,6 +27,7 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="user_created" UNIQUE="false" FIELDS="userid, timecreated"/>
+        <INDEX NAME="user_output_created" UNIQUE="false" FIELDS="userid, outputtype, timecreated"/>
         <INDEX NAME="visibility_course" UNIQUE="false" FIELDS="visibility, courseid"/>
         <INDEX NAME="groupid" UNIQUE="false" FIELDS="groupid"/>
       </INDEXES>

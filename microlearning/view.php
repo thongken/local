@@ -9,19 +9,40 @@ require_capability('local/microlearning:use', $context);
 
 $id = required_param('id', PARAM_INT);
 $item = $DB->get_record('local_microlearning_items', ['id' => $id], '*', MUST_EXIST);
-if (!visibility::can_view($item, (int)$USER->id)) {
+$isowner = (int)$item->userid === (int)$USER->id;
+$islecture = $item->outputtype === 'lecture';
+if ($islecture ? !$isowner : !visibility::can_view($item, (int)$USER->id)) {
     throw new moodle_exception('noaccess', 'local_microlearning');
 }
-$isowner = ((int)$item->userid === (int)$USER->id);
+
+$params = $islecture ? ['output' => 'lecture'] : [];
+$PAGE->set_context($context);
+$PAGE->set_url('/local/microlearning/view.php', ['id' => $id] + $params);
+$PAGE->set_title(s($item->title));
+$PAGE->set_heading(s($item->title));
+$historyurl = new moodle_url('/local/microlearning/history.php', $params);
+
+if ($islecture) {
+    $PAGE->requires->css('/local/microlearning/dist/style.css');
+    $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
+        'kind' => 'savedlecture',
+        'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
+        'rev' => filemtime(__DIR__ . '/dist/app.js'),
+    ]]);
+    echo $OUTPUT->header();
+    $meta = get_string('kind_' . $item->kind, 'local_microlearning') . ' · ' . format_time($item->durationsec);
+    echo html_writer::tag('p', s($meta), ['class' => 'text-muted']);
+    echo html_writer::link($historyurl, get_string('lecturehistory', 'local_microlearning'), ['class' => 'btn btn-secondary mb-3']);
+    echo html_writer::div('', '', ['data-kind' => 'savedlecture', 'data-lecture' => $item->content]);
+    echo html_writer::tag('noscript', get_string('nojs', 'local_microlearning'));
+    echo $OUTPUT->footer();
+    return;
+}
+
 $content = json_decode($item->content, true);
 if (!is_array($content)) {
     $content = [];
 }
-
-$PAGE->set_context($context);
-$PAGE->set_url('/local/microlearning/view.php', ['id' => $id]);
-$PAGE->set_title(s($item->title));
-$PAGE->set_heading(s($item->title));
 
 echo $OUTPUT->header();
 
@@ -35,7 +56,7 @@ if ($isowner) {
     echo html_writer::link(new moodle_url('/local/microlearning/edit.php', ['id' => $id]),
         get_string('edit', 'local_microlearning'), ['class' => 'btn btn-primary mb-3 me-2']);
 }
-echo html_writer::link(new moodle_url('/local/microlearning/history.php'),
+echo html_writer::link($historyurl,
     get_string('history', 'local_microlearning'), ['class' => 'btn btn-secondary mb-3']);
 
 $sum = $content['summary'] ?? [];

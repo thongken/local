@@ -18,7 +18,7 @@ $functions = [
     ],
     'local_pdfquiz_save_item' => [
         'classname' => 'local_pdfquiz\\external\\save_item',
-        'description' => 'Save personal PDF extracted text, summary and quiz to history.',
+        'description' => 'Save a personal PDF quiz or lecture to history.',
         'type' => 'write',
         'ajax' => true,
         'capabilities' => 'local/pdfquiz:use',

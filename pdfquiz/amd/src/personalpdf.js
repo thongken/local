@@ -177,6 +177,38 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 }
             });
 
+            function bindHistorySave(getArgs) {
+                const saveBtn = resultBox.querySelector('#pp-save-btn');
+                const saveMsg = resultBox.querySelector('#pp-save-msg');
+                saveBtn.addEventListener('click', async() => {
+                    if (saveBtn.disabled) {
+                        return;
+                    }
+                    const args = getArgs();
+                    if (!args) {
+                        return;
+                    }
+                    saveBtn.disabled = true;
+                    saveMsg.replaceChildren();
+                    try {
+                        const res = await Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0];
+                        const query = new URLSearchParams({id: res.id});
+                        if (args.outputtype === 'lecture') {
+                            query.set('output', 'lecture');
+                        }
+                        const viewUrl = cfg.viewBaseUrl + '?' + query;
+                        saveMsg.innerHTML = `<div class="alert alert-success py-2">
+                            ${escapeHtml(S.savedtohistory)}
+                            <a href="${escapeHtml(viewUrl)}" class="alert-link ms-2">${escapeHtml(S.open)}</a>
+                        </div>`;
+                    } catch (err) {
+                        saveBtn.disabled = false;
+                        const msg = (err && (err.message || err.error)) || 'Could not save to history.';
+                        saveMsg.innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(msg)}</div>`;
+                    }
+                });
+            }
+
             function renderResult(data, title, refineNotice) {
                 const content = data.content || {};
                 const sum = content.summary || {};
@@ -244,7 +276,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                                 (Text: ${rs.text_heavy || 0}, Mixed: ${rs.mixed || 0}, Visual: ${rs.visual_heavy || 0}, OCR: ${data.ocr_pages_count || 0})
                                 · Thời gian: ${data.processing_time_seconds || 0}s
                             </p>
-                            <div id="pp-save-msg"></div>
+                            <div id="pp-save-msg" role="status"></div>
                             <h5>${escapeHtml(S.summary)}</h5>
                             <p>${escapeHtml(sum.short_summary || '')}</p>
                             ${points.length ? `<h6>${escapeHtml(S.mainpoints)}</h6><ul>${points.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
@@ -326,33 +358,11 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     }
                 });
 
-                const saveBtn = resultBox.querySelector('#pp-save-btn');
-                const saveMsg = resultBox.querySelector('#pp-save-msg');
-                saveBtn.addEventListener('click', async() => {
-                    if (!lastOutput) {
-                        return;
-                    }
-                    saveBtn.disabled = true;
-                    try {
-                        const res = await Ajax.call([{
-                            methodname: 'local_pdfquiz_save_item',
-                            args: {
-                                title: lastOutput.title,
-                                extractedtext: lastOutput.extractedtext,
-                                content: JSON.stringify(lastOutput.content),
-                                pagecount: lastOutput.pagecount || 1,
-                            },
-                        }])[0];
-                        const viewUrl = cfg.viewBaseUrl + '?id=' + encodeURIComponent(res.id);
-                        saveMsg.innerHTML = `<div class="alert alert-success py-2">
-                            ${escapeHtml(S.savedtohistory)}
-                            <a href="${escapeHtml(viewUrl)}" class="alert-link ms-2">${escapeHtml(S.open)}</a>
-                        </div>`;
-                    } catch (err) {
-                        saveBtn.disabled = false;
-                        const msg = (err && (err.message || err.error)) || 'Could not save to history.';
-                        saveMsg.innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(msg)}</div>`;
-                    }
+                bindHistorySave(() => lastOutput && {
+                    title: lastOutput.title,
+                    extractedtext: lastOutput.extractedtext,
+                    content: JSON.stringify(lastOutput.content),
+                    pagecount: lastOutput.pagecount || 1,
                 });
             }
 
@@ -438,11 +448,23 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     }
                     statusBox.innerHTML = '';
                     if (isLecture) {
-                        if (!data.lecturehtml) {
+                        if (!data.lecturehtml || data.content?.output_type !== 'lecture') {
                             throw new Error(S.lecturecardsunavailable);
                         }
-                        const label = (data.filename || '').replace(/\.pdf$/i, '') || S.lectureselfstudy;
-                        resultBox.innerHTML = `<h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(label)}</h3>${data.lecturehtml}`;
+                        const label = (data.filename || '').replace(/\.pdf$/i, '').trim() || S.lectureselfstudy;
+                        const title = Array.from(label).slice(0, 255).join('');
+                        const args = {
+                            title, extractedtext: '', content: JSON.stringify(data.content),
+                            pagecount: data.pagecount || 1, outputtype: 'lecture',
+                        };
+                        resultBox.innerHTML = `
+                            <h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(title)}</h3>
+                            <div class="mb-3">
+                                <button type="button" id="pp-save-btn" class="btn btn-success">${escapeHtml(S.savehistory)}</button>
+                                <div id="pp-save-msg" class="mt-2" role="status"></div>
+                            </div>
+                            ${data.lecturehtml}`;
+                        bindHistorySave(() => args);
                         resultBox.querySelector('h3').focus();
                         return;
                     }

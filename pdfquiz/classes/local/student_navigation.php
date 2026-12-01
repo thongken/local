@@ -16,10 +16,15 @@ class student_navigation {
             && class_exists(\local_microlearning\local\study_assistant::class);
     }
 
+    public static function has_shared_lecture_home(): bool {
+        return self::has_shared_home() && method_exists(\local_microlearning\local\study_assistant::class, 'url');
+    }
+
     public static function extend(\core\hook\navigation\primary_extend $hook): void {
         global $PAGE;
 
-        if (!isloggedin() || isguestuser() || !has_capability('local/pdfquiz:use', \context_system::instance())) {
+        if (!isloggedin() || isguestuser() || self::has_shared_lecture_home() ||
+                !has_capability('local/pdfquiz:use', \context_system::instance())) {
             return;
         }
         // Check student capability in at least one course (without relying on role name/ID or site-admin bypass).
@@ -29,19 +34,23 @@ class student_navigation {
 
         $primary = $hook->get_primaryview();
         $lectureurl = new \moodle_url(self::LECTURE_PATH);
-        $lectureactive = $PAGE->url->compare($lectureurl, URL_MATCH_BASE);
-        if (!self::has_shared_home()) {
-            $url = new \moodle_url('/local/pdfquiz/');
-            self::add_after($primary, 'myhome', self::KEY, 'studentnav', $url);
-            if (!$lectureactive && str_starts_with($PAGE->url->get_path(), $url->get_path())) {
+        $quizurl = new \moodle_url('/local/pdfquiz/');
+        $ispdftool = str_starts_with($PAGE->url->get_path(), $quizurl->get_path());
+        $lectureactive = $PAGE->url->compare($lectureurl, URL_MATCH_BASE) ||
+            ($ispdftool && $PAGE->url->get_param('output') === 'lecture');
+        $afterkey = 'myhome';
+        if (self::has_shared_home()) {
+            $studykey = \local_microlearning\local\student_navigation::KEY;
+            $afterkey = $primary->get($studykey) ? $studykey : $afterkey;
+        } else {
+            self::add_after($primary, $afterkey, self::KEY, 'studentnav', $quizurl);
+            $afterkey = self::KEY;
+            if (!$lectureactive && $ispdftool) {
                 $primary->get(self::KEY)->make_active();
                 $PAGE->set_primary_active_tab(self::KEY);
             }
         }
 
-        $sharedkey = \local_microlearning\local\student_navigation::class;
-        $studykey = class_exists($sharedkey) ? $sharedkey::KEY : self::KEY;
-        $afterkey = $primary->get($studykey) ? $studykey : ($primary->get(self::KEY) ? self::KEY : 'myhome');
         self::add_after($primary, $afterkey, self::LECTURE_KEY, 'lecturestudentnav', $lectureurl);
         if ($lectureactive) {
             $primary->get(self::LECTURE_KEY)->make_active();

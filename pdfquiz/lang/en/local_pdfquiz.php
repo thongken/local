@@ -2,11 +2,11 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['pluginname'] = 'PDF Quiz AI';
-$string['studentnav'] = 'AI study assistant';
+$string['studentnav'] = 'Quiz support';
 $string['lecturestudentnav'] = 'Lecture support';
 $string['lectureselfstudy'] = 'Study from a PDF';
-$string['lecturecoursepublished'] = 'Course lectures';
-$string['lecturenocoursepublished'] = 'There are no published PDF lectures in your courses yet.';
+$string['pdf_lecture_title'] = 'Study from a PDF';
+$string['pdf_lecture_desc'] = 'Upload a PDF or select one from your courses to create lesson cards.';
 $string['lecturebacktolibrary'] = 'Back to Lecture support';
 $string['lectureunavailable'] = 'This lecture is unavailable or you do not have access to it.';
 $string['lecturegeneratecards'] = 'Create lesson cards';
@@ -15,7 +15,7 @@ $string['lecturecardpage'] = 'Page {$a}';
 $string['lecturecardpages'] = 'Pages {$a->first}–{$a->last}';
 $string['lecturecardreadmore'] = 'Read the explanation and examples';
 $string['lecturelegacyreadmore'] = 'Read the explanation and view exercises';
-$string['pdfquiz:viewstudentnavigation'] = 'Show the AI study assistant link in primary navigation';
+$string['pdfquiz:viewstudentnavigation'] = 'Show quiz and lecture support links in primary navigation';
 $string['pdfquiz:use'] = 'Use PDF Quiz AI (PDF to quiz and personal history)';
 
 // Quiz chooser modal (2 options: Standard + From PDF).
@@ -53,6 +53,9 @@ $string['pdf_title'] = 'PDF to quiz';
 $string['pdf_desc'] = 'Upload a PDF file (or choose one from your courses) to generate a micro-learning summary and practice quiz.';
 $string['open'] = 'Open';
 $string['history'] = 'My history';
+$string['lecturehistory'] = 'PDF lecture history';
+$string['nolectureitems'] = 'You have no saved PDF lectures yet.';
+$string['lecturesavebusy'] = 'This lecture is already being saved. Try again shortly.';
 $string['back'] = 'Back';
 $string['nojs'] = 'JavaScript is required for this page.';
 $string['noaccess'] = 'You do not have permission to view this item.';
@@ -108,7 +111,7 @@ $string['lectureeditcorrectanswer'] = 'Correct answer';
 $string['lectureeditselectanswer'] = 'Select the correct answer';
 $string['lectureeditrequired'] = 'Enter a value for this field.';
 $string['lectureedituniqueoptions'] = 'Each option must be different.';
-$string['lecturecoursehelp'] = 'Preview and publish the lecture. Learners with access will find it under Lecture support.';
+$string['lecturecoursehelp'] = 'Review and publish the lecture. Learners with access can open the page from its course section.';
 $string['savelecture'] = 'Publish lecture';
 $string['lecturecreated'] = 'Lecture created';
 $string['viewlecture'] = 'View lecture';
@@ -181,12 +184,14 @@ $string['setting_enableocr_desc'] = 'Run Tesseract OCR automatically on scanned 
 $string['admincheck'] = 'PDF Service Health Check';
 
 // Privacy API.
-$string['privacy:metadata:items'] = 'Stores extracted PDF text, summaries and quizzes saved by users.';
+$string['privacy:metadata:items'] = 'Stores personal PDF quizzes and lectures saved by users.';
 $string['privacy:metadata:quizreq'] = 'Metadata linking a user request to a generated course Quiz. Raw PDF files and API keys are not stored.';
 $string['privacy:metadata:userid'] = 'Owner user ID.';
 $string['privacy:metadata:title'] = 'Title of the generated quiz or summary.';
 $string['privacy:metadata:extractedtext'] = 'Text extracted from the PDF.';
-$string['privacy:metadata:content'] = 'Generated summary and quiz JSON.';
+$string['privacy:metadata:content'] = 'Structured quiz or lecture content.';
+$string['privacy:metadata:outputtype'] = 'Whether the saved item is a quiz or a lecture.';
+$string['privacy:metadata:lecturehash'] = 'Content hash used to prevent duplicate lecture saves.';
 $string['privacy:metadata:visibility'] = 'Sharing visibility level.';
 $string['privacy:metadata:courseid'] = 'Destination course.';
 $string['privacy:metadata:cmid'] = 'Generated Quiz course module ID.';

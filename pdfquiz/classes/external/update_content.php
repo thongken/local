@@ -29,7 +29,7 @@ class update_content extends external_api {
         self::validate_context($context);
         require_capability('local/pdfquiz:use', $context);
 
-        $item = $DB->get_record('local_pdfquiz_items', ['id' => $p['id']], '*', MUST_EXIST);
+        $item = $DB->get_record('local_pdfquiz_items', ['id' => $p['id'], 'outputtype' => 'quiz'], '*', MUST_EXIST);
         if ((int)$item->userid !== (int)$USER->id) {
             throw new \required_capability_exception($context, 'local/pdfquiz:use', 'nopermissions', '');
         }

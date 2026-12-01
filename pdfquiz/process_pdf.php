@@ -74,7 +74,12 @@ try {
         if ($html === '') {
             throw new moodle_exception('lecturecardsunavailable', 'local_pdfquiz');
         }
-        echo json_encode(['filename' => $filename, 'lecturehtml' => $html], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        echo json_encode([
+            'filename' => $filename,
+            'pagecount' => max(1, (int)($ai['page_count'] ?? 1)),
+            'lecturehtml' => $html,
+            'content' => $content,
+        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return;
     }
     echo json_encode([

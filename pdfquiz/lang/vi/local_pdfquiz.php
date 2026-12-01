@@ -2,11 +2,11 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['pluginname'] = 'PDF Quiz AI';
-$string['studentnav'] = 'AI hỗ trợ học tập';
+$string['studentnav'] = 'Hỗ trợ quiz';
 $string['lecturestudentnav'] = 'Hỗ trợ bài giảng';
 $string['lectureselfstudy'] = 'Tự học từ PDF';
-$string['lecturecoursepublished'] = 'Bài giảng trong khóa học';
-$string['lecturenocoursepublished'] = 'Chưa có bài giảng từ PDF được công bố trong các khóa học của bạn.';
+$string['pdf_lecture_title'] = 'Tự học từ PDF';
+$string['pdf_lecture_desc'] = 'Tải PDF lên hoặc chọn PDF từ khóa học để tạo thẻ bài giảng.';
 $string['lecturebacktolibrary'] = 'Về Hỗ trợ bài giảng';
 $string['lectureunavailable'] = 'Bài giảng này hiện chưa có hoặc bạn không có quyền xem.';
 $string['lecturegeneratecards'] = 'Tạo thẻ bài học';
@@ -19,7 +19,7 @@ $string['lectureexercises'] = 'Bài tập';
 $string['lecturequiz'] = 'Câu hỏi ôn tập';
 $string['lectureexerciseexpected'] = 'Đáp án mong đợi';
 $string['lectureexercisesolution'] = 'Lời giải tham khảo';
-$string['pdfquiz:viewstudentnavigation'] = 'Hiển thị liên kết AI hỗ trợ học tập trên thanh điều hướng';
+$string['pdfquiz:viewstudentnavigation'] = 'Hiển thị Hỗ trợ quiz và Hỗ trợ bài giảng trên thanh điều hướng';
 $string['pdfquiz:use'] = 'Sử dụng PDF Quiz AI (PDF thành quiz và lịch sử cá nhân)';
 
 // Hộp chọn tạo trắc nghiệm (2 lựa chọn: Thông thường + Từ file PDF).
@@ -57,6 +57,9 @@ $string['pdf_title'] = 'PDF to quiz';
 $string['pdf_desc'] = 'Tải lên file PDF mới (hoặc chọn file PDF từ các khóa học của bạn) để tóm tắt và tạo câu hỏi trắc nghiệm ôn tập.';
 $string['open'] = 'Mở';
 $string['history'] = 'Lịch sử của tôi';
+$string['lecturehistory'] = 'Lịch sử bài giảng từ PDF';
+$string['nolectureitems'] = 'Bạn chưa lưu bài giảng nào từ PDF.';
+$string['lecturesavebusy'] = 'Bài giảng này đang được lưu. Hãy thử lại sau ít giây.';
 $string['back'] = 'Quay lại';
 $string['nojs'] = 'Trang này cần bật JavaScript.';
 $string['noaccess'] = 'Bạn không có quyền xem mục này.';
@@ -112,7 +115,7 @@ $string['lectureeditcorrectanswer'] = 'Đáp án đúng';
 $string['lectureeditselectanswer'] = 'Chọn đáp án đúng';
 $string['lectureeditrequired'] = 'Hãy điền nội dung cho mục này.';
 $string['lectureedituniqueoptions'] = 'Các phương án phải khác nhau.';
-$string['lecturecoursehelp'] = 'Xem trước nội dung rồi công bố. Học viên có quyền xem sẽ thấy bài giảng trong mục Hỗ trợ bài giảng.';
+$string['lecturecoursehelp'] = 'Xem trước nội dung rồi công bố. Học viên có quyền xem có thể mở Trang bài giảng ngay trong phần học đã chọn.';
 $string['savelecture'] = 'Công bố bài giảng';
 $string['lecturecreated'] = 'Đã tạo bài giảng';
 $string['viewlecture'] = 'Xem bài giảng';
@@ -180,12 +183,14 @@ $string['setting_enableocr_desc'] = 'Tự động chạy Tesseract OCR cho các 
 $string['admincheck'] = 'Kiểm tra trạng thái dịch vụ PDF';
 
 // Privacy API.
-$string['privacy:metadata:items'] = 'Lưu văn bản trích xuất từ PDF, tóm tắt và quiz do người dùng tạo.';
+$string['privacy:metadata:items'] = 'Lưu quiz và bài giảng PDF cá nhân của người dùng.';
 $string['privacy:metadata:quizreq'] = 'Thông tin liên kết yêu cầu tạo Quiz từ PDF của người dùng với bài Trắc nghiệm trong khóa học. Không lưu file PDF gốc hay API key.';
 $string['privacy:metadata:userid'] = 'ID chủ sở hữu.';
 $string['privacy:metadata:title'] = 'Tiêu đề bài trắc nghiệm hoặc bản tóm tắt.';
 $string['privacy:metadata:extractedtext'] = 'Văn bản trích xuất từ PDF.';
-$string['privacy:metadata:content'] = 'Nội dung tóm tắt và câu hỏi trắc nghiệm (JSON).';
+$string['privacy:metadata:content'] = 'Nội dung quiz hoặc bài giảng đã lưu.';
+$string['privacy:metadata:outputtype'] = 'Loại nội dung đã lưu (quiz hoặc bài giảng).';
+$string['privacy:metadata:lecturehash'] = 'Mã băm nội dung để tránh lưu trùng bài giảng.';
 $string['privacy:metadata:visibility'] = 'Chế độ chia sẻ.';
 $string['privacy:metadata:courseid'] = 'Khóa học đích.';
 $string['privacy:metadata:cmid'] = 'ID hoạt động Trắc nghiệm đã tạo.';

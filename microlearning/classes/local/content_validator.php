@@ -19,11 +19,11 @@ class content_validator {
     }
 
     /** @return string[] danh sach loi, rong = hop le */
-    public static function validate_meta(string $kind, string $title, string $transcript, int $duration): array {
+    public static function validate_meta(string $kind, string $title, string $transcript, int $duration, bool $requiretext = true): array {
         $e = [];
         if (!in_array($kind, self::KINDS, true)) { $e[] = 'kind'; }
         if (!self::s($title) || mb_strlen($title) > 255) { $e[] = 'title'; }
-        if (!self::s($transcript) || strlen($transcript) > self::MAX_TRANSCRIPT) { $e[] = 'transcript'; }
+        if (($requiretext && !self::s($transcript)) || strlen($transcript) > self::MAX_TRANSCRIPT) { $e[] = 'transcript'; }
         if ($duration < 1 || $duration > self::MAX_DURATION) { $e[] = 'duration'; }
         return $e;
     }
@@ -72,18 +72,23 @@ class content_validator {
         if (!is_array($c) || ($c['output_type'] ?? '') !== 'lecture') return ['content'];
         $sum = $c['summary'] ?? null;
         if (!is_array($sum) || !self::s($sum['short_summary'] ?? null)) $e[] = 'summary.short_summary';
-        if (!is_array($sum) || !is_array($sum['main_points'] ?? null) || !$sum['main_points']) $e[] = 'summary.main_points';
+        if (!self::text_list($sum['main_points'] ?? null)) $e[] = 'summary.main_points';
         $segments = $c['segments'] ?? null;
-        if (!is_array($segments) || !$segments || count($segments) > self::MAX_SEGMENTS) return array_merge($e, ['segments']);
+        if (!is_array($segments) || !array_is_list($segments) || !$segments || count($segments) > self::MAX_SEGMENTS) {
+            return array_merge($e, ['segments']);
+        }
         foreach ($segments as $i => $segment) {
             $prefix = "segments[$i]";
             $lesson = is_array($segment['lesson'] ?? null) ? $segment['lesson'] : [];
             if (!self::s($segment['segment_summary'] ?? null)) $e[] = "$prefix.segment_summary";
             if (!self::s($lesson['title'] ?? null) || !self::s($lesson['teaching_text'] ?? null)) $e[] = "$prefix.lesson";
-            if (!is_array($lesson['key_takeaways'] ?? null) || !$lesson['key_takeaways']) $e[] = "$prefix.lesson.key_takeaways";
+            if (!self::text_list($lesson['key_takeaways'] ?? null)) $e[] = "$prefix.lesson.key_takeaways";
             $exercises = $segment['exercises'] ?? null;
-            if (!is_array($exercises) || !$exercises) $e[] = "$prefix.exercises";
-            foreach (is_array($exercises) ? $exercises : [] as $j => $exercise) {
+            if (!is_array($exercises) || !array_is_list($exercises) || !$exercises) {
+                $e[] = "$prefix.exercises";
+                continue;
+            }
+            foreach ($exercises as $j => $exercise) {
                 if (!is_array($exercise) || !self::s($exercise['instruction'] ?? null) ||
                         !self::s($exercise['expected_answer'] ?? null) || !self::s($exercise['solution'] ?? null)) {
                     $e[] = "$prefix.exercises[$j]";
@@ -91,6 +96,11 @@ class content_validator {
             }
         }
         return $e;
+    }
+
+    private static function text_list($values): bool {
+        return is_array($values) && array_is_list($values) && $values &&
+            count(array_filter($values, [self::class, 's'])) === count($values);
     }
 
     /** Giai ma JSON an toan; tra ve null neu loi hoac qua lon. */

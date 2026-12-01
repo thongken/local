@@ -18,7 +18,7 @@ $functions = [
     ],
     'local_microlearning_save_item' => [
         'classname'   => 'local_microlearning\external\save_item',
-        'description' => 'Luu transcript, summary va quiz do nguoi dung tao.',
+        'description' => 'Save a personal quiz or lecture from audio or a recording.',
         'type'        => 'write',
         'ajax'        => true,
         'capabilities' => 'local/microlearning:use',

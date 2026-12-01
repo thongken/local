@@ -47,12 +47,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
                 'lectureincomplete',
             ];
             if (isLecture) {
-                strKeys.push(
-                    'lecturepreviewheading', 'lectureeditbutton', 'lectureeditapply', 'lectureeditcancel',
-                    'lectureeditapplied', 'lectureeditmainpoints', 'lectureedittext', 'lectureedittakeaways',
-                    'lectureeditexamples', 'lectureeditinstruction', 'lectureeditquestion', 'lectureeditoption',
-                    'lectureeditcorrectanswer', 'lectureeditselectanswer', 'lectureeditrequired', 'lectureedituniqueoptions',
-                );
+                strKeys.push('lecturepreviewheading', ...LectureEditor.stringKeys.filter(key => !strKeys.includes(key)));
             }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};

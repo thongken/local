@@ -4,7 +4,7 @@ namespace local_pdfquiz\local;
 defined('MOODLE_INTERNAL') || die();
 
 /**
- * Server-side validation of PDF quiz content & metadata.
+ * Server-side validation of PDF study content and metadata.
  */
 class content_validator {
     public const MAX_SEGMENTS = 30;
@@ -18,12 +18,12 @@ class content_validator {
     }
 
     /** @return string[] list of errors; empty = valid */
-    public static function validate_meta(string $title, string $extractedtext, int $pagecount): array {
+    public static function validate_meta(string $title, string $extractedtext, int $pagecount, bool $requiretext = true): array {
         $e = [];
         if (!self::s($title) || mb_strlen($title) > 255) {
             $e[] = 'title';
         }
-        if (!self::s($extractedtext) || strlen($extractedtext) > self::MAX_TEXT) {
+        if (($requiretext && !self::s($extractedtext)) || strlen($extractedtext) > self::MAX_TEXT) {
             $e[] = 'extractedtext';
         }
         if ($pagecount < 1 || $pagecount > self::MAX_PAGES) {
@@ -106,6 +106,24 @@ class content_validator {
             }
         }
         return $e;
+    }
+
+    /** Validate the structured lessons returned by the PDF service. */
+    public static function validate_lecture(?array $content): array {
+        if (($content['output_type'] ?? null) !== 'lecture') {
+            return ['content'];
+        }
+        $segments = $content['segments'] ?? null;
+        if (!is_array($segments) || !array_is_list($segments) || !$segments || count($segments) > self::MAX_SEGMENTS) {
+            return ['segments'];
+        }
+        $errors = [];
+        foreach ($segments as $index => $segment) {
+            if (!self::s($segment['lesson']['teaching_text'] ?? null) && !self::s($segment['segment_summary'] ?? null)) {
+                $errors[] = "segments[$index].lesson";
+            }
+        }
+        return $errors;
     }
 
     /** Safely decode JSON content; returns null if malformed or too large. */

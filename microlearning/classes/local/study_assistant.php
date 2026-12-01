@@ -7,6 +7,10 @@ defined('MOODLE_INTERNAL') || die();
 class study_assistant {
     public const PATH = '/local/microlearning/';
 
+    public static function url(bool $lecture = false): \moodle_url {
+        return new \moodle_url(self::PATH, $lecture ? ['output' => 'lecture'] : []);
+    }
+
     /** Whether the user can open the optional PDF quiz tool. */
     public static function can_use_pdfquiz(): bool {
         return get_config('local_pdfquiz', 'version')

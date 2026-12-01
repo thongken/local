@@ -11,7 +11,7 @@ $context = context_system::instance();
 require_capability('local/microlearning:use', $context);
 
 $id = required_param('id', PARAM_INT);
-$item = $DB->get_record('local_microlearning_items', ['id' => $id], '*', MUST_EXIST);
+$item = $DB->get_record('local_microlearning_items', ['id' => $id, 'outputtype' => 'quiz'], '*', MUST_EXIST);
 if ((int)$item->userid !== (int)$USER->id) {
     throw new moodle_exception('noaccess', 'local_microlearning');
 }

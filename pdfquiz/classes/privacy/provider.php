@@ -24,6 +24,8 @@ class provider implements
             'title' => 'privacy:metadata:title',
             'extractedtext' => 'privacy:metadata:extractedtext',
             'content' => 'privacy:metadata:content',
+            'outputtype' => 'privacy:metadata:outputtype',
+            'lecturehash' => 'privacy:metadata:lecturehash',
             'visibility' => 'privacy:metadata:visibility',
             'timecreated' => 'privacy:metadata:timecreated',
         ], 'privacy:metadata:items');
@@ -73,6 +75,7 @@ class provider implements
                     'title' => $i->title,
                     'extractedtext' => $i->extractedtext,
                     'content' => $i->content,
+                    'outputtype' => $i->outputtype,
                     'pagecount' => $i->pagecount,
                     'visibility' => $i->visibility,
                     'timecreated' => \core_privacy\local\request\transform::datetime($i->timecreated),

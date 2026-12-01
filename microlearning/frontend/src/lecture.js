@@ -18,22 +18,29 @@ const LECTURE_RULES = `Important generation rules:
 - Never add a quiz field when no suitable review question can be derived from the transcript.`;
 
 const stripFences = text => text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+const hasText = value => typeof value === 'string' && value.trim() !== '';
+const textList = values => Array.isArray(values) && values.length > 0 && values.every(hasText);
 
 function validateLecture(content, partCount) {
   const errors = [];
   if (!content || content.output_type !== 'lecture') errors.push('output_type');
-  if (!content?.summary?.short_summary) errors.push('summary.short_summary');
-  if (!Array.isArray(content?.summary?.main_points) || !content.summary.main_points.length) errors.push('summary.main_points');
+  if (!hasText(content?.summary?.short_summary)) errors.push('summary.short_summary');
+  if (!textList(content?.summary?.main_points)) errors.push('summary.main_points');
   const segments = content?.segments;
   if (!Array.isArray(segments) || segments.length !== partCount) return [...errors, 'segments'];
   segments.forEach((segment, index) => {
     const prefix = `segments[${index}]`;
-    if (!segment.segment_summary) errors.push(`${prefix}.segment_summary`);
-    if (!segment.lesson?.title || !segment.lesson?.teaching_text) errors.push(`${prefix}.lesson`);
-    if (!Array.isArray(segment.lesson?.key_takeaways) || !segment.lesson.key_takeaways.length) errors.push(`${prefix}.lesson.key_takeaways`);
-    if (!Array.isArray(segment.exercises) || !segment.exercises.length) errors.push(`${prefix}.exercises`);
-    (segment.exercises || []).forEach((exercise, j) => {
-      if (!exercise.instruction || !exercise.expected_answer || !exercise.solution) errors.push(`${prefix}.exercises[${j}]`);
+    if (!hasText(segment?.segment_summary)) errors.push(`${prefix}.segment_summary`);
+    if (!hasText(segment?.lesson?.title) || !hasText(segment?.lesson?.teaching_text)) errors.push(`${prefix}.lesson`);
+    if (!textList(segment?.lesson?.key_takeaways)) errors.push(`${prefix}.lesson.key_takeaways`);
+    if (!Array.isArray(segment?.exercises) || !segment.exercises.length) {
+      errors.push(`${prefix}.exercises`);
+      return;
+    }
+    segment.exercises.forEach((exercise, j) => {
+      if (!hasText(exercise?.instruction) || !hasText(exercise?.expected_answer) || !hasText(exercise?.solution)) {
+        errors.push(`${prefix}.exercises[${j}]`);
+      }
     });
   });
   return errors;

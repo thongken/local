@@ -62,3 +62,20 @@ test('Moodle 5.3 section IDs survive the chooser instead of defaulting to sectio
     assert.equal(url.searchParams.get('beforemod'), '17');
   }
 });
+
+test('audio and recording lecture routes keep the selected Moodle 5.3 section', async () => {
+  const harness = chooserHarness();
+  const original = 'https://moodle.test/course/modedit.php?id=2&add=lesson&sectionid=15&beforemod=17';
+  await harness.plugin.open(original, harness.modal, 'lecture');
+  const {model, shown} = harness.state();
+  assert.ok(shown);
+  for (const kind of ['audio', 'record']) {
+    const choice = model.choices.find(choice => new URL(choice.url).searchParams.get('kind') === kind);
+    const url = new URL(choice.url);
+    assert.equal(url.pathname, '/local/microlearning/quiz.php');
+    assert.equal(url.searchParams.get('output'), 'lecture');
+    assert.equal(url.searchParams.get('sectionid'), '15');
+    assert.equal(url.searchParams.has('section'), false);
+    assert.equal(url.searchParams.get('beforemod'), '17');
+  }
+});

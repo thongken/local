@@ -1,6 +1,7 @@
 <?php
 use local_microlearning\local\narration_service;
 use local_microlearning\local\narration_workspace;
+use local_microlearning\local\study_assistant;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -17,9 +18,10 @@ function local_microlearning_render_tool(string $kind): void {
     $context = context_system::instance();
     require_capability('local/microlearning:use', $context);
 
-    $title = get_string($kind . '_title', 'local_microlearning');
+    $islecture = optional_param('output', 'quiz', PARAM_ALPHA) === 'lecture';
+    $title = get_string($kind . ($islecture ? '_lecture_title' : '_title'), 'local_microlearning');
     $PAGE->set_context($context);
-    $PAGE->set_url('/local/microlearning/' . $kind . '.php');
+    $PAGE->set_url('/local/microlearning/' . $kind . '.php', $islecture ? ['output' => 'lecture'] : []);
     $PAGE->set_title($title);
     $PAGE->set_heading($title);
     $PAGE->requires->css('/local/microlearning/dist/style.css');
@@ -27,12 +29,17 @@ function local_microlearning_render_tool(string $kind): void {
     $rev = file_exists($appfile) ? filemtime($appfile) : time();
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => $kind,
+        'outputType' => $islecture ? 'lecture' : 'quiz',
         'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
         'maxSeconds' => 1800,
         'rev' => $rev,
     ]]);
 
     echo $OUTPUT->header();
+    if ($islecture) {
+        echo html_writer::link(study_assistant::url(true), get_string('lectureback', 'local_microlearning'),
+            ['class' => 'btn btn-link px-0 mb-2']);
+    }
     echo html_writer::div('', '', ['id' => 'ml-app', 'data-kind' => $kind]);
     echo html_writer::tag('noscript', get_string('nojs', 'local_microlearning'));
     echo $OUTPUT->footer();

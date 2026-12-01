@@ -16,7 +16,8 @@
         <article class="card mb-3">
             <div class="card-body">
                 <h3 class="h5 card-title mb-1">{{title}}</h3>
-                <p class="small text-muted mb-3">{{pages}}</p>
+                {{#source}}<p class="small text-muted mb-3">{{source}}</p>{{/source}}
+                {{#sectionsummary}}<p class="pdfquiz-lecture-text">{{sectionsummary}}</p>{{/sectionsummary}}
                 {{#excerpt}}<p class="pdfquiz-lecture-text">{{excerpt}}</p>{{/excerpt}}
                 {{#hastakeaways}}
                     <ul class="mb-3">

@@ -22,19 +22,17 @@ function(Modal, ModalEvents, Templates, Str, Config) {
                     {key: 'lecturerecord', component: 'local_microlearning'},
                     {key: 'lecturerecordhelp', component: 'local_microlearning'},
                 ]);
+                const sectionKey = original.searchParams.has('sectionid') ? 'sectionid' : 'section';
+                const section = original.searchParams.get(sectionKey) || '0';
                 const pdfUrl = new URL(Config.wwwroot + '/local/pdfquiz/lecture.php');
                 pdfUrl.searchParams.set('courseid', courseid);
-                if (original.searchParams.has('sectionid')) {
-                    pdfUrl.searchParams.set('sectionid', original.searchParams.get('sectionid'));
-                } else {
-                    pdfUrl.searchParams.set('section', original.searchParams.get('section') || '0');
-                }
+                pdfUrl.searchParams.set(sectionKey, section);
                 pdfUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
                 const audioUrl = new URL(Config.wwwroot + '/local/microlearning/quiz.php');
                 audioUrl.searchParams.set('courseid', courseid);
                 audioUrl.searchParams.set('kind', 'audio');
                 audioUrl.searchParams.set('output', 'lecture');
-                audioUrl.searchParams.set('section', original.searchParams.get('section') || '0');
+                audioUrl.searchParams.set(sectionKey, section);
                 audioUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
                 const recordUrl = new URL(audioUrl.href);
                 recordUrl.searchParams.set('kind', 'record');

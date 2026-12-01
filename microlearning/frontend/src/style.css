@@ -12,3 +12,7 @@
 .ml-mic-meter-fill{height:100%;width:0;background:linear-gradient(90deg,#20c997,#ffc107,#dc3545);border-radius:inherit;transition:width .08s ease-out}
 @keyframes ml-mic-pulse{70%{box-shadow:0 0 0 .55rem rgba(220,53,69,0)}100%{box-shadow:0 0 0 0 rgba(220,53,69,0)}}
 @media(prefers-reduced-motion:reduce){.ml-mic-indicator.is-recording .ml-mic-dot{animation:none}}
+
+.ml-lecture-text {
+  white-space: pre-line;
+}

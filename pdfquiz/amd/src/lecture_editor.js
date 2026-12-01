@@ -1,5 +1,14 @@
 /** Edit a generated lecture before publishing it. */
 define([], function() {
+    const stringKeys = [
+        'summary', 'segment', 'segmentsummary', 'titlefield', 'explanation',
+        'lectureexercises', 'lectureexerciseexpected', 'lectureexercisesolution', 'lecturequiz',
+        'lectureeditbutton', 'lectureeditapply', 'lectureeditcancel', 'lectureeditapplied',
+        'lectureeditmainpoints', 'lectureedittext', 'lectureedittakeaways', 'lectureeditexamples',
+        'lectureeditinstruction', 'lectureeditquestion', 'lectureeditoption', 'lectureeditcorrectanswer',
+        'lectureeditselectanswer', 'lectureeditrequired', 'lectureedituniqueoptions',
+    ];
+
     function add(parent, tag, className = '', text = '') {
         const element = document.createElement(tag);
         element.className = className;
@@ -23,9 +32,9 @@ define([], function() {
         return input;
     }
 
-    function listField(parent, label, values) {
+    function listField(parent, label, values, required) {
         const current = Array.isArray(values) ? values.join('\n') : '';
-        const input = field(parent, label, current, 3);
+        const input = field(parent, label, current, 3, required);
         return () => input.value.split('\n').map(line => line.trim()).filter(Boolean);
     }
 
@@ -36,7 +45,7 @@ define([], function() {
     }
 
     function editEntries(parent, title, entries, fields) {
-        if (!entries.length) {
+        if (!Array.isArray(entries) || !entries.length) {
             return () => [];
         }
         const panel = group(parent, title);
@@ -55,7 +64,7 @@ define([], function() {
     }
 
     function editQuestions(parent, questions, strings) {
-        if (!questions.length) {
+        if (!Array.isArray(questions) || !questions.length) {
             return () => [];
         }
         const panel = group(parent, strings.lecturequiz);
@@ -69,6 +78,7 @@ define([], function() {
             ));
             const correctLabel = add(row, 'label', 'd-block mb-3 fw-semibold', strings.lectureeditcorrectanswer);
             const correct = add(correctLabel, 'select', 'form-select mt-1 fw-normal');
+            correct.setAttribute('aria-label', strings.lectureeditcorrectanswer);
             correct.required = true;
             const placeholder = add(correct, 'option', '', strings.lectureeditselectanswer);
             placeholder.value = '';
@@ -76,7 +86,8 @@ define([], function() {
                 const option = add(correct, 'option', '', letter);
                 option.value = String(i);
             });
-            const selected = options.findIndex(input => input.value.trim() === question.correct_answer?.trim());
+            const answer = typeof question.correct_answer === 'string' ? question.correct_answer.trim() : null;
+            const selected = options.findIndex(input => input.value.trim() === answer);
             correct.value = selected < 0 ? '' : String(selected);
             const explanation = field(row, strings.explanation, question.explanation, 3);
             return () => {
@@ -93,7 +104,8 @@ define([], function() {
     }
 
     return {
-        open: (root, content, strings, onApply, onCancel) => {
+        stringKeys,
+        open: (root, content, strings, onApply, onCancel, {requireLectureFields = false} = {}) => {
             const form = document.createElement('form');
             form.className = 'card card-body mb-3';
             const heading = add(form, 'h5', 'mb-3', strings.lectureeditbutton);
@@ -101,35 +113,38 @@ define([], function() {
 
             const originalSummary = content.summary || {};
             const summary = group(form, strings.summary);
-            const summaryText = field(summary, strings.summary, originalSummary.short_summary, 4);
-            const summaryPoints = listField(summary, strings.lectureeditmainpoints, originalSummary.main_points);
+            const summaryText = field(summary, strings.summary, originalSummary.short_summary, 4, requireLectureFields);
+            const summaryPoints = listField(summary, strings.lectureeditmainpoints, originalSummary.main_points, requireLectureFields);
 
             const readSections = (content.segments || []).map((section, index) => {
                 const lesson = section.lesson || {};
                 const panel = group(form, lesson.title || strings.segment + ' ' + (index + 1));
                 panel.parentElement.open = index === 0;
                 const title = field(panel, strings.titlefield, lesson.title || strings.segment + ' ' + (index + 1), 0, true);
+                const sectionSummary = requireLectureFields
+                    ? field(panel, strings.segmentsummary, section.segment_summary, 3, true)
+                    : null;
                 const text = field(panel, strings.lectureedittext, lesson.teaching_text || section.segment_summary, 10, true);
-                const takeaways = listField(panel, strings.lectureedittakeaways, lesson.key_takeaways);
-                const examples = editEntries(panel, strings.lectureeditexamples, lesson.examples || [], [
+                const takeaways = listField(panel, strings.lectureedittakeaways, lesson.key_takeaways, requireLectureFields);
+                const examples = editEntries(panel, strings.lectureeditexamples, lesson.examples, [
                     ['title', strings.titlefield],
                     ['explanation', strings.explanation, 4],
                 ]);
-                const exercises = editEntries(panel, strings.lectureexercises, section.exercises || [], [
+                const exercises = editEntries(panel, strings.lectureexercises, section.exercises, [
                     ['instruction', strings.lectureeditinstruction, 3, true],
-                    ['expected_answer', strings.lectureexerciseexpected, 2],
-                    ['solution', strings.lectureexercisesolution, 4],
+                    ['expected_answer', strings.lectureexerciseexpected, 2, requireLectureFields],
+                    ['solution', strings.lectureexercisesolution, 4, requireLectureFields],
                 ]);
-                const questions = editQuestions(panel, section.quiz || [], strings);
+                const questions = editQuestions(panel, section.quiz, strings);
                 return () => ({
                     ...section,
-                    segment_summary: text.value.trim(),
+                    segment_summary: (sectionSummary || text).value.trim(),
                     lesson: {
                         ...lesson, title: title.value.trim(), teaching_text: text.value.trim(),
                         key_takeaways: takeaways(), examples: examples(),
                     },
                     exercises: exercises(),
-                    quiz: questions(),
+                    ...(Array.isArray(section.quiz) ? {quiz: questions()} : {}),
                 });
             });
 
