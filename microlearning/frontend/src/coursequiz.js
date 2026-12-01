@@ -5,6 +5,7 @@ import { Pipeline } from './pipeline.js';
 import { fullTranscript, groupParts } from './segmenter.js';
 import { planQuizParts } from './quizplan.js';
 import { generateQuiz } from './gemini.js';
+import { generateLecture } from './lecture.js';
 import { callAjax } from './ajax.js';
 import { confirmDownload, onReadyEvent } from './modelmanager.js';
 import { ProgressView } from './progress.js';
@@ -23,6 +24,7 @@ const card = (title, children) => el('section', {class: 'card mb-3'}, el('div', 
 class CourseQuiz {
   constructor(root, opts) {
     this.root = root; this.opts = opts; this.key = new KeyStore();
+    this.isLecture = opts.outputType === 'lecture';
     this.samples = []; this.sampleCount = 0; this.busy = false;
     this.created = null; this.quizDraft = null; this.parts = null; this.transcript = null;
     this.onUnload = event => {
@@ -61,6 +63,11 @@ class CourseQuiz {
       el('p', {class: 'text-muted'}, 'Sau khi tạo, bạn xem trước nội dung ngay tại đây rồi mới chọn lưu vào Moodle.'),
       el('div', {class: 'd-flex gap-2 mb-3'}, [this.process, this.cancel]),
     ]);
+    if (this.isLecture) {
+      // Lecture sections are chosen automatically by Gemini; the question-count
+      // control is only relevant to the quiz workflow.
+      this.count.parentElement?.remove();
+    }
     this.form.addEventListener('submit', event => { event.preventDefault(); this.run(); });
     mount(this.root, [this.form, this.error, this.progressHost, this.result]);
   }
@@ -347,7 +354,8 @@ class CourseQuiz {
       this.pendingQuiz = {file, duration, title, count};
       this.progress.setStep(S.stepGemini);
       const geminiStartedAt = performance.now();
-      const generated = await generateQuiz({apiKey, model: DEFAULT_GEMINI_MODEL,
+      const generate = this.isLecture ? generateLecture : generateQuiz;
+      const generated = await generate({apiKey, model: DEFAULT_GEMINI_MODEL,
         parts: this.parts, questionCount: this.questionCount, feedback: this.note.value.trim(), signal,
         onRetry: attempt => this.progress.setStep(`Đang tạo câu hỏi (thử lại lần ${attempt})`)}); 
       this.geminiElapsedMs = performance.now() - geminiStartedAt;
@@ -395,6 +403,7 @@ class CourseQuiz {
   }
 
   renderDraft() {
+    if (this.isLecture) return this.renderLectureDraft();
     this.process.classList.add('d-none');
     this.cancel.classList.add('d-none');
     this.note.disabled = false;
@@ -424,6 +433,48 @@ class CourseQuiz {
     this.result.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
+  renderLectureDraft() {
+    this.process.classList.add('d-none');
+    this.cancel.classList.add('d-none');
+    this.note.disabled = false;
+    const draft = this.quizDraft;
+    const summary = card('Tóm tắt (bản nháp, chưa lưu vào Moodle)', [
+      el('p', {}, draft.summary.short_summary),
+      el('ul', {}, draft.summary.main_points.map(point => el('li', {}, point))),
+    ]);
+    const segments = draft.segments.map(segment => {
+      const lesson = segment.lesson || {};
+      const children = [el('p', {}, lesson.teaching_text || segment.segment_summary)];
+      if (lesson.key_takeaways?.length) children.push(el('h4', {class: 'h6'}, 'Ý chính'),
+        el('ul', {}, lesson.key_takeaways.map(point => el('li', {}, point))));
+      if (lesson.examples?.length) children.push(el('h4', {class: 'h6'}, 'Ví dụ'),
+        el('ul', {}, lesson.examples.map(example => el('li', {}, [el('strong', {}, example.title || 'Ví dụ'), ': ' + (example.explanation || '')]))));
+      if (segment.exercises?.length) children.push(el('h4', {class: 'h6'}, 'Bài tập'),
+        el('ol', {class: 'ps-3'}, segment.exercises.map(exercise => el('li', {class: 'mb-2'}, [
+          el('p', {}, exercise.instruction),
+          el('p', {class: 'text-muted small'}, 'Đáp án mong đợi: ' + exercise.expected_answer),
+          el('p', {class: 'text-muted small'}, 'Lời giải: ' + exercise.solution),
+        ]))));
+      if (segment.quiz?.length) children.push(el('h4', {class: 'h6'}, 'Câu hỏi ôn tập'),
+        el('ol', {class: 'ps-3'}, segment.quiz.map(question => el('li', {class: 'mb-2'}, [
+          el('p', {class: 'fw-semibold'}, question.question),
+          el('p', {class: 'text-success'}, 'Đáp án: ' + question.correct_answer),
+          el('p', {class: 'text-muted small'}, question.explanation),
+        ]))));
+      return card(`Phần ${segment.segment_index} (${segment.start_time}–${segment.end_time})`, [
+        el('p', {class: 'fw-semibold'}, lesson.title || segment.segment_summary),
+        el('p', {class: 'text-muted'}, segment.segment_summary), ...children,
+      ]);
+    });
+    this.saveBtn2 = button(S.saveBtn, () => this.saveToMoodle());
+    this.retryBtn2 = button(S.retryBtn, () => this.generateFromParts(null, ''), 'outline-secondary');
+    this.regenBtn2 = button(S.regenBtn, () => this.generateFromParts(draft, this.note.value.trim()), 'outline-primary');
+    this.startOverBtn = button('Làm lại từ đầu', () => this.resetAll(), 'outline-danger');
+    const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn]);
+    mount(this.result, [summary, ...segments, actions]);
+    this.result.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  }
+
   setDraftBusy(value, activeBtn, busyLabel) {
     [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn].forEach(b => { b.disabled = value; });
     if (value && activeBtn) activeBtn.textContent = busyLabel;
@@ -440,7 +491,8 @@ class CourseQuiz {
     const signal = this.controller.signal;
     try {
       this.progress.setStep(S.stepGemini);
-      const generated = await generateQuiz({apiKey: this.apiKey.value.trim(), model: DEFAULT_GEMINI_MODEL,
+      const generate = this.isLecture ? generateLecture : generateQuiz;
+      const generated = await generate({apiKey: this.apiKey.value.trim(), model: DEFAULT_GEMINI_MODEL,
         parts: this.parts, questionCount: this.questionCount, previous, feedback, signal,
         onRetry: attempt => this.progress.setStep(`Đang tạo câu hỏi (thử lại lần ${attempt})`)});
       signal.throwIfAborted();
@@ -487,12 +539,16 @@ class CourseQuiz {
   async save() {
     this.progress.setStep('Đang tạo bài trắc nghiệm và lưu câu hỏi vào Moodle');
     try {
-      const result = await callAjax('local_microlearning_create_quiz', {requestid: this.requestid, ...this.generated});
+      const service = this.isLecture ? 'local_microlearning_create_lecture' : 'local_microlearning_create_quiz';
+      const payload = this.isLecture
+        ? {requestid: this.requestid, content: this.generated.content, pagecount: this.parts.length}
+        : {requestid: this.requestid, ...this.generated};
+      const result = await callAjax(service, payload);
       this.showCreated(result);
     } catch (error) {
       mount(this.result, el('div', {class: 'alert alert-warning'}, [
-        el('p', {}, 'Đã tạo xong câu hỏi AI nhưng chưa xác nhận được kết quả lưu. Thử lưu lại sẽ dùng cùng yêu cầu để tránh tạo bài trùng.'),
-        button('Thử lưu bài trắc nghiệm', async () => {
+        el('p', {}, this.isLecture ? 'Đã tạo xong bài giảng AI nhưng chưa xác nhận được kết quả lưu. Thử lưu lại sẽ dùng cùng yêu cầu để tránh tạo bài trùng.' : 'Đã tạo xong câu hỏi AI nhưng chưa xác nhận được kết quả lưu. Thử lưu lại sẽ dùng cùng yêu cầu để tránh tạo bài trùng.'),
+        button(this.isLecture ? 'Thử lưu bài giảng' : 'Thử lưu bài trắc nghiệm', async () => {
           if (this.busy) return;
           this.busy = true; this.showError('');
           try { await this.save(); } catch (error) { this.showError(error.message); }
@@ -515,6 +571,19 @@ class CourseQuiz {
 
   showCreated(result) {
     this.created = result; this.showError('');
+    if (this.isLecture) {
+      mount(this.result, el('div', {class: 'alert alert-success'}, [
+        el('h3', {class: 'h5'}, 'Đã tạo bài giảng Moodle'),
+        el('p', {}, 'Bài giảng đã được lưu thành Page trong khóa học.'),
+        el('div', {class: 'd-flex flex-wrap gap-2'}, [
+          el('a', {href: result.viewurl, class: 'btn btn-success'}, 'Xem bài giảng'),
+          el('a', {href: result.courseurl, class: 'btn btn-link'}, 'Về khóa học'),
+          button('Tạo bài giảng khác', () => this.resetAll(), 'outline-secondary'),
+        ]),
+      ]));
+      this.result.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+      return;
+    }
     mount(this.result, el('div', {class: 'alert alert-success'}, [
       el('h3', {class: 'h5'}, `Đã tạo bài trắc nghiệm với ${result.questioncount} câu hỏi`),
       el('p', {}, 'Bài đang ẩn với sinh viên. Bạn có thể xem lại câu hỏi và vào cài đặt để bật hiển thị.'),

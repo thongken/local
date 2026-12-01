@@ -66,6 +66,33 @@ class content_validator {
         return $e;
     }
 
+    /** Validate the lecture schema rendered into a Moodle Page. */
+    public static function validate_lecture(?array $c): array {
+        $e = [];
+        if (!is_array($c) || ($c['output_type'] ?? '') !== 'lecture') return ['content'];
+        $sum = $c['summary'] ?? null;
+        if (!is_array($sum) || !self::s($sum['short_summary'] ?? null)) $e[] = 'summary.short_summary';
+        if (!is_array($sum) || !is_array($sum['main_points'] ?? null) || !$sum['main_points']) $e[] = 'summary.main_points';
+        $segments = $c['segments'] ?? null;
+        if (!is_array($segments) || !$segments || count($segments) > self::MAX_SEGMENTS) return array_merge($e, ['segments']);
+        foreach ($segments as $i => $segment) {
+            $prefix = "segments[$i]";
+            $lesson = is_array($segment['lesson'] ?? null) ? $segment['lesson'] : [];
+            if (!self::s($segment['segment_summary'] ?? null)) $e[] = "$prefix.segment_summary";
+            if (!self::s($lesson['title'] ?? null) || !self::s($lesson['teaching_text'] ?? null)) $e[] = "$prefix.lesson";
+            if (!is_array($lesson['key_takeaways'] ?? null) || !$lesson['key_takeaways']) $e[] = "$prefix.lesson.key_takeaways";
+            $exercises = $segment['exercises'] ?? null;
+            if (!is_array($exercises) || !$exercises) $e[] = "$prefix.exercises";
+            foreach (is_array($exercises) ? $exercises : [] as $j => $exercise) {
+                if (!is_array($exercise) || !self::s($exercise['instruction'] ?? null) ||
+                        !self::s($exercise['expected_answer'] ?? null) || !self::s($exercise['solution'] ?? null)) {
+                    $e[] = "$prefix.exercises[$j]";
+                }
+            }
+        }
+        return $e;
+    }
+
     /** Giai ma JSON an toan; tra ve null neu loi hoac qua lon. */
     public static function decode(string $json): ?array {
         if (strlen($json) > self::MAX_CONTENT) { return null; }

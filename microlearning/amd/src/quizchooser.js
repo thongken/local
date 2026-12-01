@@ -17,6 +17,10 @@ function(Modal, ModalEvents, Templates, Str, Config) {
                     {key: 'lecturemanualhelp', component: 'local_pdfquiz'},
                     {key: 'lecturepdf', component: 'local_pdfquiz'},
                     {key: 'lecturepdfhelp', component: 'local_pdfquiz'},
+                    {key: 'lectureaudio', component: 'local_microlearning'},
+                    {key: 'lectureaudiohelp', component: 'local_microlearning'},
+                    {key: 'lecturerecord', component: 'local_microlearning'},
+                    {key: 'lecturerecordhelp', component: 'local_microlearning'},
                 ]);
                 const pdfUrl = new URL(Config.wwwroot + '/local/pdfquiz/lecture.php');
                 pdfUrl.searchParams.set('courseid', courseid);
@@ -26,9 +30,19 @@ function(Modal, ModalEvents, Templates, Str, Config) {
                     pdfUrl.searchParams.set('section', original.searchParams.get('section') || '0');
                 }
                 pdfUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
+                const audioUrl = new URL(Config.wwwroot + '/local/microlearning/quiz.php');
+                audioUrl.searchParams.set('courseid', courseid);
+                audioUrl.searchParams.set('kind', 'audio');
+                audioUrl.searchParams.set('output', 'lecture');
+                audioUrl.searchParams.set('section', original.searchParams.get('section') || '0');
+                audioUrl.searchParams.set('beforemod', original.searchParams.get('beforemod') || '0');
+                const recordUrl = new URL(audioUrl.href);
+                recordUrl.searchParams.set('kind', 'record');
                 const choices = [
                     {label: strings[2], description: strings[3], url: original.href},
                     {label: strings[4], description: strings[5], url: pdfUrl.href},
+                    {label: strings[6], description: strings[7], url: audioUrl.href},
+                    {label: strings[8], description: strings[9], url: recordUrl.href},
                 ];
                 const body = await Templates.render('local_microlearning/quizchooser', {help: strings[1], choices});
                 const modal = await Modal.create({title: strings[0], body, large: true, removeOnClose: true});

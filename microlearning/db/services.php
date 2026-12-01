@@ -2,6 +2,13 @@
 defined('MOODLE_INTERNAL') || die();
 
 $functions = [
+    'local_microlearning_create_lecture' => [
+        'classname' => 'local_microlearning\\external\\create_lecture',
+        'description' => 'Create a Moodle Page from browser-generated lecture content.',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'moodle/course:manageactivities,mod/quiz:addinstance,moodle/question:add',
+    ],
     'local_microlearning_create_quiz' => [
         'classname' => 'local_microlearning\\external\\create_quiz',
         'description' => 'Create a hidden native Moodle Quiz from browser-generated questions.',
