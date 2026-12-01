@@ -14,7 +14,7 @@ class voice_form extends \moodleform {
         $form->setType('name', PARAM_TEXT);
         $form->addRule('name', null, 'required', null, 'client');
         $form->addElement('filepicker', 'sample', get_string('voicesample', 'local_microlearning'), null, [
-            'accepted_types' => array_map(static fn($kind) => '.' . $kind, speech_client::VOICE_FORMATS),
+            'accepted_types' => array_map(static fn($kind) => '.' . $kind, speech_client::VOICE_UPLOAD_FORMATS),
             'maxbytes' => $this->_customdata['maxbytes'],
         ]);
         $form->addRule('sample', null, 'required', null, 'client');

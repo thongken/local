@@ -5,7 +5,7 @@ defined('MOODLE_INTERNAL') || die();
 
 use local_microlearning\task\generate_narration;
 
-/** Creates course-owned narration jobs and stores their private WAV files. */
+/** Creates course-owned narration jobs, syncs synthesis state, and stores audio files. */
 class narration_service {
     public const JOBS = 'local_microlearning_narrjobs';
     public const VOICES = 'local_microlearning_voices';
@@ -19,6 +19,12 @@ class narration_service {
         'maianh' => 'Mai Anh',
         'adam' => 'Adam',
         'aihan' => 'Ái Hân',
+    ];
+
+    private const ENGINE_JOB_PREFIX = 'engine_job_';
+    private const PERMANENT_ERRORS = [
+        'scriptlimit', 'voicenotfound', 'voiceformat', 'speechauth', 'speechurlinvalid',
+        'narrationwavlimit', 'speechgenerationfailed',
     ];
 
     public static function voices(int $courseid, int $userid): array {
@@ -38,10 +44,14 @@ class narration_service {
         return $choices;
     }
 
-    public static function jobs(int $courseid, int $userid, int $page): array {
+    public static function jobs(int $courseid, int $userid, int $page, int $perpage = 15): array {
         global $DB;
         return $DB->get_records(self::JOBS, ['courseid' => $courseid, 'userid' => $userid],
-            'timecreated DESC, id DESC', 'id, voiceid, title, status, errorcode, timemodified', $page * 15, 15);
+            'timecreated DESC, id DESC', 'id, voiceid, title, status, errorcode, timemodified', $page * $perpage, $perpage);
+    }
+
+    public static function job(int $courseid, int $userid, int $id): ?\stdClass {
+        return self::owned(self::JOBS, $courseid, $userid, $id, false);
     }
 
     public static function count_jobs(int $courseid, int $userid): int {
@@ -55,23 +65,44 @@ class narration_service {
         string $name,
         \stored_file $recording,
         ?int $start = null,
-    ): void {
-        global $DB;
+    ): int {
         $name = trim($name);
         if ($name === '' || \core_text::strlen($name) > 100) {
             throw new \moodle_exception('voicenameinvalid', 'local_microlearning');
         }
         $sample = speech_client::prepare_voice($recording, $start);
+        return self::store_voice_sample($context, $userid, $name, $sample);
+    }
+
+    public static function add_voice_from_filepath(
+        \context_course $context,
+        int $userid,
+        string $name,
+        string $filepath,
+        string $kind = 'wav',
+        ?int $start = null,
+    ): int {
+        $name = trim($name);
+        if ($name === '' || \core_text::strlen($name) > 100) {
+            throw new \moodle_exception('voicenameinvalid', 'local_microlearning');
+        }
+        $sample = speech_client::prepare_voice_path($filepath, $kind, $start);
+        return self::store_voice_sample($context, $userid, $name, $sample);
+    }
+
+    private static function store_voice_sample(\context_course $context, int $userid, string $name, string $sample): int {
+        global $DB;
         $lock = self::workspace_lock($context->instanceid, $userid);
         try {
             $transaction = $DB->start_delegated_transaction();
-            $id = $DB->insert_record(self::VOICES, [
+            $id = (int)$DB->insert_record(self::VOICES, [
                 'courseid' => $context->instanceid, 'userid' => $userid, 'name' => $name, 'timecreated' => time(),
             ]);
             get_file_storage()->create_file_from_string(
                 self::file_record($context->id, $userid, self::SAMPLE_AREA, $id, self::SAMPLE_FILENAME), $sample
             );
             $transaction->allow_commit();
+            return $id;
         } catch (\Exception $error) {
             if (isset($transaction)) {
                 $transaction->rollback($error);
@@ -111,7 +142,12 @@ class narration_service {
         return trim($script ?? '');
     }
 
-    public static function enqueue(int $courseid, int $userid, \stdClass $data): int {
+    public static function enqueue(
+        int $courseid,
+        int $userid,
+        \stdClass $data,
+        ?int $autopublishsection = null,
+    ): int {
         global $DB;
         $title = trim($data->title);
         $script = self::clean_script($data->script);
@@ -121,6 +157,7 @@ class narration_service {
             throw new \moodle_exception('scriptlimit', 'local_microlearning');
         }
         $lock = self::workspace_lock($courseid, $userid);
+        $created = false;
         try {
             $owner = ['courseid' => $courseid, 'userid' => $userid, 'requestkey' => $data->requestkey];
             if ($id = $DB->get_field(self::JOBS, 'id', $owner)) {
@@ -137,13 +174,16 @@ class narration_service {
                 throw new \moodle_exception('voicenotfound', 'local_microlearning');
             }
             $transaction = $DB->start_delegated_transaction();
-            $id = $DB->insert_record(self::JOBS, $owner + [
+            $id = (int)$DB->insert_record(self::JOBS, $owner + [
                 'title' => $title, 'script' => $script, 'voiceid' => $voiceid, 'preset' => $preset,
                 'status' => 'queued', 'errorcode' => '', 'timecreated' => time(), 'timemodified' => time(),
             ]);
+            if ($autopublishsection !== null) {
+                course_publisher::set_auto_publish_section($id, $autopublishsection);
+            }
             self::queue_task($id);
             $transaction->allow_commit();
-            return (int)$id;
+            $created = true;
         } catch (\Exception $error) {
             if (isset($transaction)) {
                 $transaction->rollback($error);
@@ -152,6 +192,16 @@ class narration_service {
         } finally {
             $lock->release();
         }
+
+        if ($created) {
+            // Dispatch immediately to the speech engine so synthesis starts without waiting for Moodle cron.
+            try {
+                self::sync_job($id);
+            } catch (\Throwable) {
+                // Keep job queued for retry on page refresh or Moodle cron.
+            }
+        }
+        return $id;
     }
 
     public static function retry(int $courseid, int $userid, int $id): void {
@@ -168,6 +218,7 @@ class narration_service {
                     self::owned(self::VOICES, $courseid, $userid, $job->voiceid);
                 }
                 $transaction = $DB->start_delegated_transaction();
+                self::set_remote_job_id($id, null);
                 self::set_status($id, 'queued');
                 self::queue_task($id);
                 $transaction->allow_commit();
@@ -182,6 +233,11 @@ class narration_service {
         } finally {
             $lock->release();
         }
+        try {
+            self::sync_job($id);
+        } catch (\Throwable) {
+            // Job remains queued for next sync or cron run.
+        }
     }
 
     public static function delete(\context_course $context, int $userid, int $id): void {
@@ -189,10 +245,18 @@ class narration_service {
         $lock = self::job_lock($id);
         try {
             self::owned(self::JOBS, $context->instanceid, $userid, $id);
+            $remoteid = self::get_remote_job_id($id);
             $transaction = $DB->start_delegated_transaction();
-            get_file_storage()->delete_area_files($context->id, 'local_microlearning', self::AUDIO_AREA, $id);
+            $storage = get_file_storage();
+            $storage->delete_area_files($context->id, 'local_microlearning', self::AUDIO_AREA, $id);
+            $storage->delete_area_files($context->id, 'local_microlearning', course_publisher::PUBLISHED_AREA, $id);
+            self::set_remote_job_id($id, null);
+            course_publisher::clear_job_publish_meta($id);
             $DB->delete_records(self::JOBS, ['id' => $id]);
             $transaction->allow_commit();
+            if ($remoteid !== '') {
+                speech_client::delete_job($remoteid);
+            }
         } catch (\Exception $error) {
             if (isset($transaction)) {
                 $transaction->rollback($error);
@@ -203,7 +267,216 @@ class narration_service {
         }
     }
 
+    /**
+     * Synchronize one job with the speech engine without blocking on long synthesis.
+     * Submits queued jobs immediately, downloads completed WAVs, and auto-publishes when scheduled.
+     */
+    public static function sync_job(int $id, int $lockwait = 2): ?\stdClass {
+        global $DB;
+        $lock = self::try_job_lock($id, $lockwait);
+        if (!$lock) {
+            return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+        }
+        $wav = null;
+        try {
+            $job = $DB->get_record(self::JOBS, ['id' => $id]);
+            if (!$job) {
+                return null;
+            }
+            $context = \context_course::instance($job->courseid, IGNORE_MISSING);
+            if ($job->status === 'done') {
+                if ($context) {
+                    self::maybe_auto_publish($context, $job);
+                }
+                return $job;
+            }
+            if ($job->status === 'failed') {
+                return $job;
+            }
+            $user = \core_user::get_user($job->userid);
+            if (!$context || !$user || $user->deleted || $user->suspended ||
+                    !has_capability(narration_workspace::CAPABILITY, $context, $job->userid)) {
+                self::set_remote_job_id($id, null);
+                self::set_status($id, 'failed', 'narrationpermission');
+                return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+            }
+
+            $remoteid = self::get_remote_job_id($id);
+            if ($remoteid === '') {
+                $sample = self::load_voice_sample($context, $job);
+                if ($sample === false) {
+                    self::set_status($id, 'failed', 'voicenotfound');
+                    return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+                }
+                try {
+                    $remoteid = speech_client::create_job($job->script, $job->preset, $sample);
+                    self::set_remote_job_id($id, $remoteid);
+                    self::set_status($id, 'running');
+                } catch (\moodle_exception $error) {
+                    if (in_array($error->errorcode, self::PERMANENT_ERRORS, true)) {
+                        self::set_status($id, 'failed', $error->errorcode);
+                    }
+                }
+                return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+            }
+
+            try {
+                $state = speech_client::job_status($remoteid);
+            } catch (\moodle_exception $error) {
+                if ($error->errorcode === 'narrationnotfound') {
+                    // Speech service restarted while job was active; re-queue cleanly.
+                    self::set_remote_job_id($id, null);
+                    self::set_status($id, 'queued');
+                } else if (in_array($error->errorcode, self::PERMANENT_ERRORS, true)) {
+                    self::set_remote_job_id($id, null);
+                    self::set_status($id, 'failed', $error->errorcode);
+                }
+                return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+            }
+
+            if ($state['status'] === 'queued' || $state['status'] === 'running') {
+                if ($job->status !== 'running') {
+                    self::set_status($id, 'running');
+                }
+                return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+            }
+
+            if ($state['status'] === 'failed') {
+                self::set_remote_job_id($id, null);
+                self::set_status($id, 'failed', $state['error'] ?: 'speechgenerationfailed');
+                speech_client::delete_job($remoteid);
+                return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+            }
+
+            if ($state['status'] === 'done') {
+                $wav = make_request_directory() . '/narration.wav';
+                try {
+                    speech_client::download_job_audio($remoteid, $wav);
+                } catch (\moodle_exception $error) {
+                    if ($error->errorcode === 'narrationnotfound') {
+                        self::set_remote_job_id($id, null);
+                        self::set_status($id, 'queued');
+                    } else if (in_array($error->errorcode, self::PERMANENT_ERRORS, true)) {
+                        self::set_remote_job_id($id, null);
+                        self::set_status($id, 'failed', $error->errorcode);
+                    }
+                    return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+                }
+
+                $stored = self::store_completed_wav($context, $job, $wav);
+                self::set_remote_job_id($id, null);
+                speech_client::delete_job($remoteid);
+                if ($stored) {
+                    $updated = $DB->get_record(self::JOBS, ['id' => $id]);
+                    if ($updated) {
+                        self::maybe_auto_publish($context, $updated);
+                    }
+                    return $updated ?: null;
+                }
+            }
+            return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
+        } finally {
+            if ($wav !== null && is_file($wav)) {
+                unlink($wav);
+            }
+            $lock->release();
+        }
+    }
+
+    /** Sync all queued/running jobs and pending auto-publishes for a user in a course. */
+    public static function sync_active_jobs(int $courseid, int $userid): void {
+        global $DB;
+        $active = $DB->get_records_select(
+            self::JOBS,
+            'courseid = :courseid AND userid = :userid AND status IN (:queued, :running)',
+            ['courseid' => $courseid, 'userid' => $userid, 'queued' => 'queued', 'running' => 'running'],
+            'timecreated ASC',
+            'id'
+        );
+        foreach ($active as $job) {
+            self::sync_job((int)$job->id, 0);
+        }
+        $recentdone = $DB->get_records(
+            self::JOBS,
+            ['courseid' => $courseid, 'userid' => $userid, 'status' => 'done'],
+            'timemodified DESC',
+            'id',
+            0,
+            10
+        );
+        foreach ($recentdone as $job) {
+            if (course_publisher::get_auto_publish_section((int)$job->id) !== null) {
+                self::sync_job((int)$job->id, 0);
+            }
+        }
+    }
+
+    /** Execute a job to completion (used by Moodle adhoc task runner and CLI smoke tests). */
     public static function process(int $id): void {
+        $deadline = time() + 1800;
+        while (time() < $deadline) {
+            $job = self::sync_job($id, 10);
+            if (!$job || in_array($job->status, ['done', 'failed'], true)) {
+                return;
+            }
+            if ($job->status === 'queued' && self::get_remote_job_id($id) === '') {
+                // Async job submission did not succeed; fall back once to direct synthesis.
+                self::process_direct($id);
+                return;
+            }
+            usleep(500000);
+        }
+        self::set_status($id, 'failed', 'speechunavailable');
+    }
+
+    public static function publish_job(\context_course $context, int $userid, int $jobid, int $sectionnum): int {
+        $job = self::owned(self::JOBS, $context->instanceid, $userid, $jobid);
+        if ($job->status !== 'done') {
+            throw new \moodle_exception('narrationnotfound', 'local_microlearning');
+        }
+        return course_publisher::publish_narration($context, $job, $sectionnum);
+    }
+
+    public static function purge_owner(int $courseid, int $contextid, int $userid): void {
+        global $DB;
+        $lock = self::workspace_lock($courseid, $userid);
+        try {
+            $storage = get_file_storage();
+            $conditions = ['courseid' => $courseid, 'userid' => $userid];
+            foreach ($DB->get_fieldset_select(self::JOBS, 'id', 'courseid = :courseid AND userid = :userid', $conditions) as $id) {
+                $jobid = (int)$id;
+                $storage->delete_area_files($contextid, 'local_microlearning', self::AUDIO_AREA, $jobid);
+                $storage->delete_area_files($contextid, 'local_microlearning', course_publisher::PUBLISHED_AREA, $jobid);
+                self::set_remote_job_id($jobid, null);
+                course_publisher::clear_job_publish_meta($jobid);
+            }
+            $DB->delete_records(self::JOBS, $conditions);
+
+            foreach ($DB->get_fieldset_select(self::VOICES, 'id', 'courseid = :courseid AND userid = :userid', $conditions) as $id) {
+                $storage->delete_area_files($contextid, 'local_microlearning', self::SAMPLE_AREA, (int)$id);
+            }
+            $DB->delete_records(self::VOICES, $conditions);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public static function purge_course(int $courseid, int $contextid): void {
+        global $DB;
+        $users = [];
+        foreach ([self::JOBS, self::VOICES] as $table) {
+            $users = array_merge($users, $DB->get_fieldset_select($table, 'DISTINCT userid', 'courseid = ?', [$courseid]));
+        }
+        foreach (array_unique($users) as $userid) {
+            self::purge_owner($courseid, $contextid, (int)$userid);
+        }
+    }
+
+    public static function course_deleted(\core\event\course_deleted $event): void {
+        self::purge_course($event->courseid, $event->contextid);
+    }
+
+    private static function process_direct(int $id): void {
         global $DB;
         $lock = self::job_lock($id, 10);
         $wav = null;
@@ -220,17 +493,10 @@ class narration_service {
                 return;
             }
             self::set_status($id, 'running');
-            $storage = get_file_storage();
-            $sample = null;
-            if ($job->voiceid) {
-                $voice = self::owned(self::VOICES, $job->courseid, $job->userid, $job->voiceid, false);
-                $file = $voice ? $storage->get_file($context->id, 'local_microlearning', self::SAMPLE_AREA,
-                    $voice->id, '/', self::SAMPLE_FILENAME) : false;
-                if (!$file) {
-                    self::set_status($id, 'failed', 'voicenotfound');
-                    return;
-                }
-                $sample = $file->get_content();
+            $sample = self::load_voice_sample($context, $job);
+            if ($sample === false) {
+                self::set_status($id, 'failed', 'voicenotfound');
+                return;
             }
             try {
                 $wav = make_request_directory() . '/narration.wav';
@@ -239,27 +505,11 @@ class narration_service {
                 self::set_status($id, 'failed', $error->errorcode);
                 return;
             }
-            // Privacy requests and course removal can delete the job during synthesis.
-            $workspace = self::workspace_lock($job->courseid, $job->userid);
-            try {
-                if (!$DB->record_exists(self::JOBS, ['id' => $id]) ||
-                        !$DB->record_exists('context', ['id' => $context->id])) {
-                    return;
+            if (self::store_completed_wav($context, $job, $wav)) {
+                $updated = $DB->get_record(self::JOBS, ['id' => $id]);
+                if ($updated) {
+                    self::maybe_auto_publish($context, $updated);
                 }
-                $transaction = $DB->start_delegated_transaction();
-                $storage->delete_area_files($context->id, 'local_microlearning', self::AUDIO_AREA, $id);
-                $storage->create_file_from_pathname(
-                    self::file_record($context->id, $job->userid, self::AUDIO_AREA, $id, self::AUDIO_FILENAME), $wav
-                );
-                self::set_status($id, 'done');
-                $transaction->allow_commit();
-            } catch (\Exception $error) {
-                if (isset($transaction)) {
-                    $transaction->rollback($error);
-                }
-                throw $error;
-            } finally {
-                $workspace->release();
             }
         } finally {
             if ($wav !== null && is_file($wav)) {
@@ -269,40 +519,85 @@ class narration_service {
         }
     }
 
-    public static function purge_owner(int $courseid, int $contextid, int $userid): void {
+    /** @return string|null|false WAV binary string, null for preset voice, false if custom voice is missing. */
+    private static function load_voice_sample(\context_course $context, \stdClass $job): string|null|false {
+        if (empty($job->voiceid)) {
+            return null;
+        }
+        $voice = self::owned(self::VOICES, (int)$job->courseid, (int)$job->userid, (int)$job->voiceid, false);
+        $file = $voice ? get_file_storage()->get_file(
+            $context->id,
+            'local_microlearning',
+            self::SAMPLE_AREA,
+            (int)$voice->id,
+            '/',
+            self::SAMPLE_FILENAME
+        ) : false;
+        return $file ? $file->get_content() : false;
+    }
+
+    private static function store_completed_wav(\context_course $context, \stdClass $job, string $wav): bool {
         global $DB;
-        $lock = self::workspace_lock($courseid, $userid);
+        $storage = get_file_storage();
+        // Privacy requests and course removal can delete the job during synthesis.
+        $workspace = self::workspace_lock((int)$job->courseid, (int)$job->userid);
         try {
-            $storage = get_file_storage();
-            $conditions = ['courseid' => $courseid, 'userid' => $userid];
-            foreach ([self::JOBS => self::AUDIO_AREA, self::VOICES => self::SAMPLE_AREA] as $table => $area) {
-                foreach ($DB->get_fieldset_select($table, 'id', 'courseid = :courseid AND userid = :userid', $conditions) as $id) {
-                    $storage->delete_area_files($contextid, 'local_microlearning', $area, $id);
-                }
-                $DB->delete_records($table, $conditions);
+            if (!$DB->record_exists(self::JOBS, ['id' => $job->id]) ||
+                    !$DB->record_exists('context', ['id' => $context->id])) {
+                return false;
             }
+            $transaction = $DB->start_delegated_transaction();
+            $storage->delete_area_files($context->id, 'local_microlearning', self::AUDIO_AREA, (int)$job->id);
+            $storage->create_file_from_pathname(
+                self::file_record($context->id, (int)$job->userid, self::AUDIO_AREA, (int)$job->id, self::AUDIO_FILENAME),
+                $wav
+            );
+            self::set_status((int)$job->id, 'done');
+            $transaction->allow_commit();
+            return true;
+        } catch (\Exception $error) {
+            if (isset($transaction)) {
+                $transaction->rollback($error);
+            }
+            throw $error;
         } finally {
-            $lock->release();
+            $workspace->release();
         }
     }
 
-    public static function purge_course(int $courseid, int $contextid): void {
-        global $DB;
-        $users = [];
-        foreach ([self::JOBS, self::VOICES] as $table) {
-            $users = array_merge($users, $DB->get_fieldset_select($table, 'DISTINCT userid', 'courseid = ?', [$courseid]));
+    private static function maybe_auto_publish(\context_course $context, \stdClass $job): void {
+        $sectionnum = course_publisher::get_auto_publish_section((int)$job->id);
+        if ($sectionnum === null || course_publisher::get_published_cmid((int)$job->id) > 0) {
+            return;
         }
-        foreach (array_unique($users) as $userid) {
-            self::purge_owner($courseid, $contextid, $userid);
+        try {
+            course_publisher::publish_narration($context, $job, $sectionnum);
+        } catch (\Throwable $error) {
+            debugging('Microlearning auto-publish failed for job ' . $job->id . ': ' . $error->getMessage(), DEBUG_DEVELOPER);
         }
     }
 
-    public static function course_deleted(\core\event\course_deleted $event): void {
-        self::purge_course($event->courseid, $event->contextid);
+    private static function get_remote_job_id(int $id): string {
+        $value = get_config('local_microlearning', self::ENGINE_JOB_PREFIX . $id);
+        return is_string($value) ? trim($value) : '';
+    }
+
+    private static function set_remote_job_id(int $id, ?string $remoteid): void {
+        $key = self::ENGINE_JOB_PREFIX . $id;
+        if ($remoteid === null || $remoteid === '') {
+            unset_config($key, 'local_microlearning');
+        } else {
+            set_config($key, $remoteid, 'local_microlearning');
+        }
     }
 
     private static function job_lock(int $id, int $wait = 0): \core\lock\lock {
         return self::lock('narration-job-' . $id, $wait);
+    }
+
+    private static function try_job_lock(int $id, int $wait = 0): ?\core\lock\lock {
+        $lock = \core\lock\lock_config::get_lock_factory('local_microlearning')->get_lock('narration-job-' . $id, $wait);
+        return $lock ?: null;
     }
 
     private static function workspace_lock(int $courseid, int $userid): \core\lock\lock {

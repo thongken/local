@@ -2,13 +2,18 @@
 
 import base64
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import logging
 import os
 from pathlib import Path
 import secrets
-from tempfile import TemporaryDirectory
+import shutil
+from tempfile import TemporaryDirectory, mkdtemp
+from threading import Event, Lock
+import time
+import uuid
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -16,23 +21,41 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 from documents import extract
-from reference_audio import INPUT_FORMATS, prepare_reference
-from synthesis import MAX_REFERENCE, MAX_SCRIPT, PRESET_VOICES, SpeechModel, validate_reference
+from reference_audio import UPLOAD_FORMATS, prepare_reference
+from synthesis import JobCancelled, MAX_REFERENCE, MAX_SCRIPT, PRESET_VOICES, SpeechModel, validate_reference
 
 
 MAX_DOCUMENT = 10 * 1024**2
 MAX_BODY = 4 * ((MAX_DOCUMENT + 2) // 3) + 100_000
 MAX_VOICE_UPLOAD = 500 * 1024**2
-TOKEN = os.environ.get("MICROLEARNING_SPEECH_TOKEN", "")
-if not TOKEN.isascii() or len(TOKEN) < 32:
-    raise RuntimeError("Set MICROLEARNING_SPEECH_TOKEN to a shared ASCII secret of at least 32 characters")
+JOB_TTL_SECONDS = 3600
+MAX_TRACKED_JOBS = 64
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-speech = SpeechModel()
 logger = logging.getLogger(__name__)
 
 
+def _resolve_token():
+    token = (os.environ.get("MICROLEARNING_SPEECH_TOKEN") or os.environ.get("SPEECH_TOKEN") or "").strip()
+    if token and (not token.isascii() or len(token) < 32):
+        raise RuntimeError("MICROLEARNING_SPEECH_TOKEN/SPEECH_TOKEN must be empty or an ASCII secret of at least 32 characters")
+    return token
+
+
+TOKEN = _resolve_token()
+if not TOKEN:
+    logger.warning("Speech service running in internal mode without bearer token authentication.")
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+speech = SpeechModel()
+
+JOBS = {}
+JOBS_LOCK = Lock()
+JOB_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech-job")
+
+
 def authenticate(request: Request):
+    if not TOKEN:
+        return
     expected = ("Bearer " + TOKEN).encode("ascii")
     received = request.headers.get("Authorization", "").encode("latin-1")
     if not secrets.compare_digest(expected, received):
@@ -66,9 +89,103 @@ def decode_input(encoded, limit, error):
     return decoded
 
 
+def _validate_synthesis_payload(payload):
+    text = payload.get("text")
+    voice = payload.get("voice", "")
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_SCRIPT:
+        raise HTTPException(422, "scriptlimit")
+    if not isinstance(voice, str) or voice not in PRESET_VOICES:
+        raise HTTPException(422, "voicenotfound")
+    reference = None
+    if "reference" in payload and payload["reference"] is not None:
+        reference = decode_input(payload["reference"], MAX_REFERENCE, "voiceformat")
+    return text, voice, reference
+
+
+def _cleanup_expired_jobs_locked():
+    now = time.time()
+    removable = [
+        job_id
+        for job_id, entry in JOBS.items()
+        if entry["status"] in ("done", "failed") and (now - entry["updated"]) > JOB_TTL_SECONDS
+    ]
+    if len(JOBS) - len(removable) >= MAX_TRACKED_JOBS:
+        finished = sorted(
+            (entry["updated"], job_id)
+            for job_id, entry in JOBS.items()
+            if entry["status"] in ("done", "failed") and job_id not in removable
+        )
+        excess = (len(JOBS) - len(removable)) - MAX_TRACKED_JOBS + 1
+        removable.extend(job_id for _, job_id in finished[: max(0, excess)])
+    for job_id in removable:
+        entry = JOBS.pop(job_id, None)
+        if entry and entry.get("folder"):
+            shutil.rmtree(entry["folder"], ignore_errors=True)
+
+
+def _run_background_job(job_id, text, voice, reference, cancel_event):
+    with JOBS_LOCK:
+        entry = JOBS.get(job_id)
+        if entry is None or cancel_event.is_set():
+            folder = entry.get("folder") if entry else None
+            if entry is not None:
+                JOBS.pop(job_id, None)
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
+            return
+        entry["status"] = "running"
+        entry["updated"] = time.time()
+        folder = entry["folder"]
+        destination = Path(folder) / "narration.wav"
+    error_code = ""
+    final_status = "done"
+    try:
+        speech.synthesize(text, voice, reference, destination, cancel_event=cancel_event)
+    except JobCancelled:
+        logger.info("Speech job %s cancelled by caller", job_id)
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    except TimeoutError:
+        final_status = "failed"
+        error_code = "speechbusy"
+    except ValueError as error:
+        final_status = "failed"
+        if str(error) in ("voiceformat", "narrationwavlimit"):
+            error_code = str(error)
+        else:
+            logger.exception("Speech job %s failed with value error", job_id)
+            error_code = "speechgenerationfailed"
+    except Exception:
+        final_status = "failed"
+        logger.exception("Speech job %s failed", job_id)
+        error_code = "speechgenerationfailed"
+
+    with JOBS_LOCK:
+        entry = JOBS.get(job_id)
+        if entry is None or cancel_event.is_set():
+            JOBS.pop(job_id, None)
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        entry["status"] = final_status
+        entry["error"] = error_code
+        entry["updated"] = time.time()
+        if final_status == "done":
+            entry["audio"] = str(destination)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+            entry["folder"] = None
+
+
 @app.get("/v1/health", dependencies=[Depends(authenticate)])
 def health():
     return {"status": "ok", "model": speech.mode, "model_loaded": speech.model is not None}
+
+
+@app.get("/v1/voices", dependencies=[Depends(authenticate)])
+def list_voices():
+    return {"voices": [voice for voice in PRESET_VOICES if voice]}
 
 
 @app.post("/v1/documents/extract", dependencies=[Depends(authenticate)])
@@ -95,7 +212,7 @@ def validate_voice(payload=Depends(read_payload)):
 
 @app.put("/v1/voices/prepare/{kind}", dependencies=[Depends(authenticate)])
 async def prepare_voice(request: Request, kind: str, start: int | None = Query(default=None, ge=0, le=99_999_999)):
-    if kind not in INPUT_FORMATS:
+    if kind not in UPLOAD_FORMATS:
         raise HTTPException(422, "voiceformat")
     try:
         declared_size = int(request.headers.get("Content-Length", "0"))
@@ -120,6 +237,8 @@ async def prepare_voice(request: Request, kind: str, start: int | None = Query(d
     except TimeoutError:
         raise HTTPException(503, "voicepreparetimeout") from None
     except ValueError as error:
+        if str(error) == "voiceuploadlimit":
+            raise HTTPException(413, "voiceuploadlimit") from None
         known = ("voiceformat", "voicetooshort", "voicequiet")
         raise HTTPException(422, str(error) if str(error) in known else "voiceformat") from None
     except (OSError, RuntimeError):
@@ -128,17 +247,77 @@ async def prepare_voice(request: Request, kind: str, start: int | None = Query(d
     return Response(wav, media_type="audio/wav")
 
 
+@app.post("/v1/jobs", dependencies=[Depends(authenticate)])
+def create_job(payload=Depends(read_payload)):
+    text, voice, reference = _validate_synthesis_payload(payload)
+    if reference is not None:
+        try:
+            validate_reference(reference)
+        except ValueError:
+            raise HTTPException(422, "voiceformat") from None
+    job_id = uuid.uuid4().hex
+    folder = mkdtemp(prefix="microlearning-job-")
+    cancel_event = Event()
+    with JOBS_LOCK:
+        _cleanup_expired_jobs_locked()
+        JOBS[job_id] = {
+            "status": "queued",
+            "error": "",
+            "folder": folder,
+            "audio": None,
+            "updated": time.time(),
+            "cancel_event": cancel_event,
+            "future": None,
+        }
+        JOBS[job_id]["future"] = JOB_EXECUTOR.submit(_run_background_job, job_id, text, voice, reference, cancel_event)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/v1/jobs/{job_id}", dependencies=[Depends(authenticate)])
+def job_status(job_id: str):
+    with JOBS_LOCK:
+        entry = JOBS.get(job_id)
+        if entry is None:
+            raise HTTPException(404, "narrationnotfound")
+        return {"job_id": job_id, "status": entry["status"], "error": entry["error"]}
+
+
+@app.get("/v1/jobs/{job_id}/audio", dependencies=[Depends(authenticate)])
+def job_audio(job_id: str):
+    with JOBS_LOCK:
+        entry = JOBS.get(job_id)
+        if entry is None:
+            raise HTTPException(404, "narrationnotfound")
+        if entry["status"] != "done" or not entry.get("audio") or not Path(entry["audio"]).is_file():
+            raise HTTPException(409, "speechbusy")
+        audio_path = entry["audio"]
+    return FileResponse(audio_path, media_type="audio/wav")
+
+
+@app.delete("/v1/jobs/{job_id}", dependencies=[Depends(authenticate)])
+def delete_job(job_id: str):
+    folder = None
+    with JOBS_LOCK:
+        entry = JOBS.pop(job_id, None)
+        if entry is None:
+            return {"deleted": False}
+        cancel_event = entry.get("cancel_event")
+        if cancel_event is not None:
+            cancel_event.set()
+        future = entry.get("future")
+        if entry["status"] == "queued":
+            if future is not None and future.cancel():
+                folder = entry.get("folder")
+        elif entry["status"] in ("done", "failed"):
+            folder = entry.get("folder")
+    if folder:
+        shutil.rmtree(folder, ignore_errors=True)
+    return {"deleted": True}
+
+
 @app.post("/v1/synthesize", dependencies=[Depends(authenticate)])
 async def synthesize(payload=Depends(read_payload)):
-    text = payload.get("text")
-    voice = payload.get("voice", "")
-    if not isinstance(text, str) or not text.strip() or len(text) > MAX_SCRIPT:
-        raise HTTPException(422, "scriptlimit")
-    if not isinstance(voice, str) or voice not in PRESET_VOICES:
-        raise HTTPException(422, "voicenotfound")
-    reference = None
-    if "reference" in payload:
-        reference = decode_input(payload["reference"], MAX_REFERENCE, "voiceformat")
+    text, voice, reference = _validate_synthesis_payload(payload)
     with ExitStack() as cleanup:
         folder = cleanup.enter_context(TemporaryDirectory(prefix="microlearning-speech-"))
         destination = Path(folder) / "narration.wav"

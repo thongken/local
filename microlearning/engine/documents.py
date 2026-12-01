@@ -1,8 +1,9 @@
-"""Extract editable narration source from UTF-8 text, PDF pages and PPTX slides."""
+"""Extract editable narration source from UTF-8 text, PDF pages, PPTX slides and DOCX documents."""
 
 import io
 import re
-from zipfile import ZipFile
+import xml.etree.ElementTree as ET
+from zipfile import BadZipFile, ZipFile
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -11,6 +12,11 @@ from pypdf import PdfReader
 
 MAX_PARTS = 120
 MAX_TEXT = 60_000
+DOCX_SECTION_TARGET = 1_200
+DOCX_MAX_XML = 20 * 1024**2
+WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W = f"{{{WORD_NS}}}"
+HEADING_STYLE_RE = re.compile(r"^(heading\s*[1-6]|title|subtitle)$", re.IGNORECASE)
 
 
 def clean(text):
@@ -63,8 +69,126 @@ def text_parts(raw):
         yield "", part, ""
 
 
+def _docx_paragraph_text(paragraph):
+    fragments = []
+    for node in paragraph.iter():
+        if node.tag == f"{W}t" and node.text:
+            fragments.append(node.text)
+        elif node.tag == f"{W}tab":
+            fragments.append("\t")
+        elif node.tag in (f"{W}br", f"{W}cr"):
+            fragments.append("\n")
+    return clean("".join(fragments))
+
+
+def _docx_is_heading(paragraph):
+    ppr = paragraph.find(f"{W}pPr")
+    if ppr is None:
+        return False
+    pstyle = ppr.find(f"{W}pStyle")
+    if pstyle is not None:
+        val = (pstyle.attrib.get(f"{W}val") or "").strip()
+        if HEADING_STYLE_RE.match(val):
+            return True
+    return ppr.find(f"{W}outlineLvl") is not None
+
+
+def _docx_table_lines(table):
+    lines = []
+    for row in table.findall(f"{W}tr"):
+        cells = []
+        for cell in row.findall(f"{W}tc"):
+            cell_parts = [_docx_paragraph_text(p) for p in cell.findall(f"{W}p")]
+            cell_text = " ".join(part for part in cell_parts if part)
+            if cell_text:
+                cells.append(cell_text)
+        if cells:
+            lines.append(" | ".join(cells))
+    return lines
+
+
+def docx_parts(raw):
+    # Check zip limits and XML safety before parsing Word document content.
+    try:
+        with ZipFile(io.BytesIO(raw)) as archive:
+            parts = archive.infolist()
+            if len(parts) > 4_000 or sum(part.file_size for part in parts) > 80 * 1024**2:
+                raise ValueError("documentlimit")
+            if any(part.flag_bits & 1 for part in parts) or "word/document.xml" not in archive.namelist():
+                raise ValueError("documentformat")
+            info = archive.getinfo("word/document.xml")
+            if info.file_size > DOCX_MAX_XML:
+                raise ValueError("documentlimit")
+            xml_bytes = archive.read(info)
+    except BadZipFile:
+        raise ValueError("documentformat") from None
+
+    if len(xml_bytes) > DOCX_MAX_XML:
+        raise ValueError("documentlimit")
+    upper_head = xml_bytes[:4096].upper()
+    if b"<!DOCTYPE" in upper_head or b"<!ENTITY" in xml_bytes.upper():
+        raise ValueError("documentformat")
+
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        raise ValueError("documentformat") from None
+
+    body = root.find(f"{W}body")
+    if body is None:
+        raise ValueError("documentformat")
+
+    current_title = ""
+    current_blocks = []
+    current_len = 0
+
+    def flush():
+        nonlocal current_title, current_blocks, current_len
+        if not current_blocks and not current_title:
+            return None
+        text = "\n".join(current_blocks) if current_blocks else current_title
+        item = (current_title, text, "")
+        current_title = ""
+        current_blocks = []
+        current_len = 0
+        return item
+
+    for child in body:
+        if child.tag == f"{W}p":
+            text = _docx_paragraph_text(child)
+            if not text:
+                continue
+            if _docx_is_heading(child):
+                emitted = flush()
+                if emitted is not None:
+                    yield emitted
+                current_title = text
+            else:
+                current_blocks.append(text)
+                current_len += len(text) + 1
+                if current_len >= DOCX_SECTION_TARGET:
+                    emitted = flush()
+                    if emitted is not None:
+                        yield emitted
+        elif child.tag == f"{W}tbl":
+            lines = _docx_table_lines(child)
+            if not lines:
+                continue
+            table_text = "\n".join(lines)
+            current_blocks.append(table_text)
+            current_len += len(table_text) + 1
+            if current_len >= DOCX_SECTION_TARGET:
+                emitted = flush()
+                if emitted is not None:
+                    yield emitted
+
+    emitted = flush()
+    if emitted is not None:
+        yield emitted
+
+
 def extract(kind, raw):
-    extractors = {"txt": text_parts, "pdf": pdf_parts, "pptx": pptx_parts}
+    extractors = {"txt": text_parts, "pdf": pdf_parts, "pptx": pptx_parts, "docx": docx_parts}
     if kind not in extractors or (kind == "pdf" and not raw.startswith(b"%PDF-")):
         raise ValueError("documentformat")
     slides = []

@@ -17,7 +17,15 @@ if ($data = $form->get_data()) {
         $slides = speech_client::extract($kind, (string)$form->get_file_content('document'));
         $parts = [];
         foreach ($slides as $slide) {
-            $part = trim($slide['notes']) ?: trim($slide['text']);
+            $notes = trim((string)($slide['notes'] ?? ''));
+            $text = trim((string)($slide['text'] ?? ''));
+            $stitle = trim((string)($slide['title'] ?? ''));
+            $part = $notes !== '' ? $notes : $text;
+            if ($stitle !== '' && $part !== '' && !str_starts_with($part, $stitle)) {
+                $part = $stitle . "\n" . $part;
+            } else if ($part === '' && $stitle !== '') {
+                $part = $stitle;
+            }
             if ($part !== '') {
                 $parts[] = $part;
             }

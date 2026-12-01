@@ -9,10 +9,10 @@ class narration_workspace {
     public const NAVKEY = 'local_microlearning_narration';
 
     private const PAGES = [
+        'quick_lecture' => 'narrationquick',
         'import_content' => 'narrationimport',
         'narration' => 'narrationcreate',
         'voices' => 'narrationvoices',
-        'ai_settings' => 'narrationai',
     ];
 
     public static function authorise(int $courseid): \context_course {
@@ -38,7 +38,7 @@ class narration_workspace {
         }
         $hook->get_secondaryview()->add(
             get_string('narrationworkspace', 'local_microlearning'),
-            self::url('narration', $courseid),
+            self::url('quick_lecture', $courseid),
             \navigation_node::TYPE_CUSTOM,
             null,
             self::NAVKEY
