@@ -190,6 +190,7 @@ class CourseQuiz {
         },
       });
       this.pipelineReady = this.pipeline.start().then(info => {
+        this.pipelineDevice = info.device;
         onReadyEvent(info.model);
         this.pipelineQueue.splice(0).forEach(samples => this.pipeline.feed(samples));
         this.pipelineQueue = null;
@@ -288,18 +289,22 @@ class CourseQuiz {
     if (!apiKey) return this.showError(S.errNoKey);
     this.key.set(apiKey, this.remember.checked);
     this.busy = true; this.lock(true); this.stopRecording(); clear(this.result);
+    const processingStartedAt = performance.now();
+    this.pipelineMetrics = null;
     this.controller = new AbortController();
     const signal = this.controller.signal;
     try {
-      let samples, file, duration;
+      let samples, file, duration, durationExact;
       if (this.opts.kind === 'audio') {
         file = await this.sourceFile(signal);
         this.progress.setStep('Đang giải mã audio');
         samples = await decodeFile(file, this.opts.maxSeconds);
-        duration = Math.max(1, Math.ceil(samples.length / SAMPLE_RATE));
+        durationExact = samples.length / SAMPLE_RATE;
+        duration = Math.max(1, Math.ceil(durationExact));
       } else {
         if (!this.sampleCount) throw new Error('Hãy ghi âm nội dung trước khi tạo trắc nghiệm.');
-        duration = Math.max(1, Math.ceil(this.sampleCount / SAMPLE_RATE));
+        durationExact = this.sampleCount / SAMPLE_RATE;
+        duration = Math.max(1, Math.ceil(durationExact));
         samples = null;
       }
       signal.throwIfAborted();
@@ -314,7 +319,11 @@ class CourseQuiz {
             if (event.type === 'item') this.progress.setStep(S.stepTranscribe, event.done / Math.max(1, event.total));
           },
         });
-        this.pipelineReady = this.pipeline.start().then(info => { onReadyEvent(info.model); return info; });
+        this.pipelineReady = this.pipeline.start().then(info => {
+          this.pipelineDevice = info.device;
+          onReadyEvent(info.model);
+          return info;
+        });
         await this.pipelineReady;
         for (let offset = 0; offset < samples.length; offset += SAMPLE_RATE * 4) {
           signal.throwIfAborted();
@@ -330,17 +339,27 @@ class CourseQuiz {
       finally { signal.removeEventListener('abort', abort); }
       signal.throwIfAborted();
       if (!items.length) throw new Error(S.errNoSpeech);
+      this.pipelineMetrics = this.pipeline.getMetrics();
       
       this.parts = planQuizParts(groupParts(items), count);
       this.transcript = fullTranscript(items);
       this.questionCount = count;
       this.pendingQuiz = {file, duration, title, count};
       this.progress.setStep(S.stepGemini);
+      const geminiStartedAt = performance.now();
       const generated = await generateQuiz({apiKey, model: DEFAULT_GEMINI_MODEL,
         parts: this.parts, questionCount: this.questionCount, feedback: this.note.value.trim(), signal,
         onRetry: attempt => this.progress.setStep(`Đang tạo câu hỏi (thử lại lần ${attempt})`)}); 
+      this.geminiElapsedMs = performance.now() - geminiStartedAt;
       
       signal.throwIfAborted();
+      this.logProcessingMetrics({
+        processingMs: performance.now() - processingStartedAt,
+        audioDurationSec: durationExact,
+        usage: generated.usage,
+        parts: this.parts.length,
+        questions: this.questionCount,
+      });
       this.quizDraft = generated.content;
       this.renderDraft();
     } catch (error) {
@@ -350,6 +369,29 @@ class CourseQuiz {
       this.busy = false; this.lock(false); this.process.disabled = !!this.created || !!this.quizDraft;
       this.progress.setStep('', null);
     }
+  }
+
+  logProcessingMetrics({processingMs, audioDurationSec, usage, parts, questions}) {
+    const metrics = {
+      'Loại': this.opts.kind === 'audio' ? 'Audio to quiz' : 'Record to quiz',
+      'Thời lượng audio (s)': Number(audioDurationSec.toFixed(3)),
+      'Tổng thời gian xử lý (s)': Number((processingMs / 1000).toFixed(3)),
+      'Thời gian STT (cộng dồn, s)': Number(((this.pipelineMetrics?.sttMs || 0) / 1000).toFixed(3)),
+      'Thời gian VAD (cộng dồn, s)': Number(((this.pipelineMetrics?.vadMs || 0) / 1000).toFixed(3)),
+      'Thời gian Gemini (s)': Number(((this.geminiElapsedMs || 0) / 1000).toFixed(3)),
+      'Số chunk xử lý thành công': `${this.pipelineMetrics?.chunksSuccessful || 0} / ${this.pipelineMetrics?.chunksTotal || 0}`,
+      'Số phần / số câu hỏi': `${parts} / ${questions}`,
+      'Token input': usage?.prompt || 0,
+      'Token output': usage?.output || 0,
+      'Tổng token': usage?.total || 0,
+      'Thiết bị STT': this.pipelineDevice || 'unknown',
+      'Model Gemini': DEFAULT_GEMINI_MODEL,
+    };
+    console.group(`Microlearning performance — ${metrics['Loại']}`);
+    console.table(metrics);
+    console.log('Dữ liệu thống kê dạng JSON:', metrics);
+    console.groupEnd();
+    this.processingMetrics = metrics;
   }
 
   renderDraft() {

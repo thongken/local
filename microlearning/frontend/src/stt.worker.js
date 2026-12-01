@@ -45,7 +45,8 @@ async function handle(m) {
     const r = await load(m);
     post({ type: 'ready', device: r.device, model: r.model });
   } else if (m.type === 'transcribe') {
+    const started = performance.now();
     const out = await asr(m.samples, { language: 'vietnamese', task: 'transcribe', is_multilingual: true, chunk_length_s: 30, stride_length_s: 5 });
-    post({ type: 'result', id: m.id, text: String((out && out.text) || '').trim() });
+    post({ type: 'result', id: m.id, text: String((out && out.text) || '').trim(), elapsedMs: performance.now() - started });
   }
 }

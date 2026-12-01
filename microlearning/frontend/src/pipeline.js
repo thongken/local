@@ -13,6 +13,7 @@ export class Pipeline {
     this.items = [];
     this.pending = 0; this.vadDone = false; this.limitReached = false;
     this.cancelled = false; this.fed = 0;
+    this.metrics = { vadMs: 0, sttMs: 0, chunksTotal: 0, chunksSuccessful: 0 };
   }
 
   _defer() { let resolve, reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); p.catch(() => {}); return { p, resolve, reject }; }
@@ -27,6 +28,7 @@ export class Pipeline {
       const m = e.data;
       if (m.type === 'ready') vadReady.resolve();
       else if (m.type === 'chunks') this._onChunks(m.chunks);
+      else if (m.type === 'timing' && m.kind === 'vad') this.metrics.vadMs += m.elapsedMs || 0;
       else if (m.type === 'done') { this.vadDone = true; this._check(); }
       else if (m.type === 'error') this._fail(new Error('VAD: ' + m.message), [vadReady, sttReady]);
     };
@@ -59,6 +61,7 @@ export class Pipeline {
   }
 
   _onChunks(chunks) {
+    this.metrics.chunksTotal += chunks.length;
     for (const c of chunks) {
       const id = this.items.length;
       this.items.push({ start: c.start / SAMPLE_RATE, end: c.end / SAMPLE_RATE, text: '' });
@@ -72,6 +75,8 @@ export class Pipeline {
   _onResult(m) {
     this.items[m.id].text = m.text;
     this.pending--;
+    this.metrics.sttMs += m.elapsedMs || 0;
+    if (this.items[m.id].text) this.metrics.chunksSuccessful++;
     this.onEvent({ type: 'item', index: m.id, item: this.items[m.id], done: this.items.length - this.pending, total: this.items.length });
     this._check();
   }
@@ -99,4 +104,5 @@ export class Pipeline {
     this.terminate();
   }
   terminate() { try { this.vad && this.vad.terminate(); } catch {} try { this.stt && this.stt.terminate(); } catch {} }
+  getMetrics() { return {...this.metrics}; }
 }

@@ -34,6 +34,7 @@ async function handle(m) {
     chunker = new Chunker();
     post({ type: 'ready' });
   } else if (m.type === 'push') {
+    const started = performance.now();
     const merged = new Float32Array(carry.length + m.samples.length);
     merged.set(carry); merged.set(m.samples, carry.length);
     total += m.samples.length;
@@ -42,9 +43,12 @@ async function handle(m) {
     carry = merged.slice(i);
     const c = chunker.drain();
     if (c.length) post({ type: 'chunks', chunks: c });
+    post({ type: 'timing', kind: 'vad', elapsedMs: performance.now() - started });
   } else if (m.type === 'finish') {
+    const started = performance.now();
     const c = chunker.finish(total);
     if (c.length) post({ type: 'chunks', chunks: c });
+    post({ type: 'timing', kind: 'vad', elapsedMs: performance.now() - started });
     post({ type: 'done' });
   }
 }

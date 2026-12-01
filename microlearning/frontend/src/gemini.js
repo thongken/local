@@ -80,9 +80,13 @@ export async function generateQuiz({
   if (!parts.length) throw new GeminiError('Không có nội dung để tạo quiz.');
   const user = buildUserPrompt(parts, { previous, feedback, questionCount });
   let lastErr;
+  const usageTotal = { prompt: 0, output: 0, total: 0 };
   for (let n = 1; n <= attempts; n++) {
     try {
       const { text, usage } = await callGemini({ apiKey, model, system: SYSTEM_PROMPT, user, signal, fetchImpl });
+      usageTotal.prompt += usage.prompt;
+      usageTotal.output += usage.output;
+      usageTotal.total += usage.total;
       let obj;
       try { obj = JSON.parse(stripFences(text)); }
       catch { throw new GeminiError('Gemini trả về JSON không hợp lệ.', { retryable: true }); }
@@ -92,7 +96,7 @@ export async function generateQuiz({
         errs.push(`Cần đúng ${questionCount} câu hỏi.`);
       }
       if (errs.length) throw new GeminiError('Kết quả không đúng cấu trúc: ' + errs.slice(0, 3).join('; '), { retryable: true });
-      return { content: applyKnownTimes(obj, parts), usage };
+      return { content: applyKnownTimes(obj, parts), usage: usageTotal };
     } catch (e) {
       if (e && e.name === 'AbortError') throw e;
       lastErr = e;
