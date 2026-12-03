@@ -30,6 +30,7 @@ function local_microlearning_render_tool(string $kind): void {
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => $kind,
         'outputType' => $islecture ? 'lecture' : 'quiz',
+        'practiceEnabled' => $islecture && class_exists(\local_pdfquiz\local\lecture_cards::class),
         'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
         'maxSeconds' => 1800,
         'rev' => $rev,

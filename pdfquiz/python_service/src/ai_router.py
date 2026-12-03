@@ -123,6 +123,7 @@ CRITICAL INSTRUCTIONS:
 - Write in the EXACT SAME LANGUAGE as the source content.
 - Questions must test understanding or application of this section, not trivia or wording copied from the lesson.
 - Every question must have exactly 4 distinct options (A, B, C, D), one correct answer key, and a clear explanation.
+- In option_explanations, give a concise reason for each option, explaining what makes it correct or incorrect based on the source.
 - Do not use facts, formulas or conclusions that are not supported by the source.
 - Output MUST be valid JSON only.
 
@@ -136,7 +137,8 @@ Return JSON in this format:
       "question": "Question text?",
       "options": {{"A": "Option A", "B": "Option B", "C": "Option C", "D": "Option D"}},
       "correct_answer": "A",
-      "explanation": "Clear explanation"
+      "explanation": "Clear explanation",
+      "option_explanations": {{"A": "Why A is correct", "B": "Why B is incorrect", "C": "Why C is incorrect", "D": "Why D is incorrect"}}
     }}
   ]
 }}"""
@@ -306,7 +308,7 @@ CRITICAL INSTRUCTIONS:
 - Follow the USER FEEDBACK carefully (e.g., change language to Vietnamese/English, make summaries longer or shorter, make quiz questions more detailed/harder/easier, improve explanations, adjust focus, etc.).
 - Keep the EXACT JSON schema below.
 - Generate {num_questions} total multiple-choice questions across the segments (unless the user explicitly asked for a different number between 1 and 30).
-- Every question MUST have EXACTLY 4 distinct options (A, B, C, D), 1 correct answer key ("A", "B", "C", or "D"), and a helpful explanation.
+- Every question MUST have EXACTLY 4 distinct options (A, B, C, D), 1 correct answer key ("A", "B", "C", or "D"), and a helpful explanation.{option_rule}
 - Preserve page_start and page_end integers for each segment.
 - FOR MATH/PHYSICS EXERCISES WITHOUT PROVIDED SOLUTIONS: DO NOT attempt to calculate numerical answers yourself; focus on theory, formulas, or methods.
 - Describe math formulas in words. DO NOT use backslash (\\) characters inside JSON strings.
@@ -328,7 +330,7 @@ Return JSON in this exact format:
           "question": "Question text?",
           "options": {{"A": "Option A", "B": "Option B", "C": "Option C", "D": "Option D"}},
           "correct_answer": "A",
-          "explanation": "Explanation text"
+          "explanation": "Explanation text"{option_schema}
         }}
       ]
     }}
@@ -343,12 +345,20 @@ def refine_summary_and_quiz(
     num_questions: int = 5,
     model: str = TEXT_MODEL,
     api_key: str = "",
+    lecture: bool = False,
 ) -> dict:
+    option_rule = "\n- Explain why each choice is correct or incorrect in option_explanations, based on the source." if lecture else ""
+    option_schema = (
+        ',\n          "option_explanations": {"A": "Reason", "B": "Reason", "C": "Reason", "D": "Reason"}'
+        if lecture else ""
+    )
     prompt = REFINE_PROMPT.format(
         feedback=feedback.strip()[:1000],
         source_text=source_text[:14000],
         current_json=json.dumps(current_content, ensure_ascii=False)[:14000],
         num_questions=max(1, min(30, int(num_questions))),
+        option_rule=option_rule,
+        option_schema=option_schema,
     )
     result = call_text_llm(prompt, model=model, api_key=api_key)
     if result.get("parse_error"):
@@ -357,6 +367,8 @@ def refine_summary_and_quiz(
             source_text=source_text[:8000],
             current_json=json.dumps(current_content, ensure_ascii=False)[:8000],
             num_questions=max(1, min(15, int(num_questions))),
+            option_rule=option_rule,
+            option_schema=option_schema,
         )
         result = call_text_llm(shorter_prompt, model=model, api_key=api_key)
     return result

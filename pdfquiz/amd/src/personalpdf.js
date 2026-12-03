@@ -1,5 +1,5 @@
 /** Personal PDF tools for practice quizzes and lesson cards. */
-define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files'], function(Ajax, Str, PdfFiles) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lecture_practice'], function(Ajax, Str, PdfFiles, Practice) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -444,6 +444,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files'], function(Ajax, Str,
                             </div>
                             ${data.lecturehtml}`;
                         bindHistorySave(() => args);
+                        await Practice.enhance(resultBox);
                         resultBox.querySelector('h3').focus();
                         return;
                     }

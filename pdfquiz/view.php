@@ -26,6 +26,8 @@ $PAGE->set_url('/local/pdfquiz/view.php', ['id' => $id] + $params);
 $PAGE->set_title(s($item->title));
 $PAGE->set_heading(s($item->title));
 $historyurl = new moodle_url('/local/pdfquiz/history.php', $params);
+$cards = $islecture ? lecture_cards::render($content) : '';
+lecture_cards::require_assets($cards);
 
 echo $OUTPUT->header();
 
@@ -38,7 +40,6 @@ if ($owner && !$isowner) {
 echo html_writer::tag('p', s($meta), ['class' => 'text-muted']);
 if ($islecture) {
     echo html_writer::link($historyurl, get_string('lecturehistory', 'local_pdfquiz'), ['class' => 'btn btn-secondary mb-3']);
-    $cards = lecture_cards::render($content);
     echo $cards !== '' ? $cards : $OUTPUT->notification(get_string('lecturecardsunavailable', 'local_pdfquiz'), 'info');
     echo $OUTPUT->footer();
     return;

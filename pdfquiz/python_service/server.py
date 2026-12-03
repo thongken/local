@@ -50,7 +50,7 @@ from src.ai_router import (
 app = FastAPI(title="Process-PDF Service for Moodle local_pdfquiz", version="1.0.0")
 
 
-def _normalize_quiz_items(raw_quiz: dict) -> list[dict]:
+def _normalize_quiz_items(raw_quiz: dict, lecture: bool = False) -> list[dict]:
     """Convert Process-PDF quiz output {options: {A,B,C,D}, correct_answer: 'A'} to Moodle validator format."""
     questions_out = []
     for q in raw_quiz.get("questions", []) if isinstance(raw_quiz, dict) else []:
@@ -62,6 +62,7 @@ def _normalize_quiz_items(raw_quiz: dict) -> list[dict]:
         raw_correct = str(q.get("correct_answer", "")).strip()
 
         options_list: list[str] = []
+        option_keys: list[str] = []
         correct_text = ""
 
         if isinstance(raw_opts, dict):
@@ -71,6 +72,7 @@ def _normalize_quiz_items(raw_quiz: dict) -> list[dict]:
                 val = str(raw_opts[k]).strip()
                 if val:
                     options_list.append(val)
+                    option_keys.append(k)
                     if k.upper() == raw_correct.upper() or val == raw_correct:
                         correct_text = val
         elif isinstance(raw_opts, list):
@@ -79,6 +81,7 @@ def _normalize_quiz_items(raw_quiz: dict) -> list[dict]:
                 if sval:
                     options_list.append(sval)
                     letter = ["A", "B", "C", "D"][idx]
+                    option_keys.append(letter)
                     if raw_correct.upper() == letter or sval == raw_correct:
                         correct_text = sval
 
@@ -92,14 +95,23 @@ def _normalize_quiz_items(raw_quiz: dict) -> list[dict]:
         if not qtext or len(deduped) != 4:
             continue
         if correct_text not in seen:
+            if lecture:
+                continue
             correct_text = deduped[0]
 
-        questions_out.append({
+        question = {
             "question": qtext,
             "options": deduped,
             "correct_answer": correct_text,
             "explanation": explanation,
-        })
+        }
+        if lecture:
+            reasons = q.get("option_explanations")
+            if isinstance(reasons, dict):
+                reasons = [reasons.get(key) for key in option_keys]
+            if isinstance(reasons, list) and len(reasons) == len(deduped):
+                question["option_explanations"] = [reason.strip() if isinstance(reason, str) else "" for reason in reasons]
+        questions_out.append(question)
     return questions_out
 
 
@@ -465,7 +477,7 @@ async def process_pdf_endpoint(
                 )
             if isinstance(raw_quiz, dict) and raw_quiz.get("error"):
                 raise HTTPException(status_code=502, detail=f"AI Quiz generation failed: {raw_quiz['error']}")
-            qs = _normalize_quiz_items(raw_quiz)
+            qs = _normalize_quiz_items(raw_quiz, lecture=output_type == "lecture")
             if output_type != "lecture" and not qs:
                 raise HTTPException(
                     status_code=502,
@@ -601,6 +613,7 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
         )
     effective_model = (req.model or "").strip() or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)
     start_time = time.time()
+    is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
 
     raw = refine_summary_and_quiz(
         source_text=req.extracted_text,
@@ -609,6 +622,7 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
         num_questions=req.num_questions,
         model=effective_model,
         api_key=effective_key,
+        lecture=is_lecture,
     )
     if not isinstance(raw, dict) or raw.get("error") or raw.get("parse_error"):
         err_msg = raw.get("error") if isinstance(raw, dict) else "Invalid AI JSON response"
@@ -626,12 +640,11 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
 
     raw_segs = raw.get("segments") if isinstance(raw.get("segments"), list) else []
     orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
-    is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
     segments_out = []
     for idx, seg in enumerate(raw_segs):
         if not isinstance(seg, dict):
             continue
-        qs = _normalize_quiz_items({"questions": seg.get("quiz", [])})
+        qs = _normalize_quiz_items({"questions": seg.get("quiz", [])}, lecture=is_lecture)
         if not qs:
             continue
         orig_seg = orig_segs[idx] if idx < len(orig_segs) and isinstance(orig_segs[idx], dict) else {}

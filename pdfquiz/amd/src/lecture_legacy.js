@@ -1,5 +1,5 @@
 /** Present the original flat PDF lecture markup as compact cards. */
-define([], function() {
+define(['local_pdfquiz/lecture_practice'], function(Practice) {
     function isLessonTitle(node) {
         return node.nodeName === 'H4' && node.nextElementSibling?.nodeName === 'DIV';
     }
@@ -76,6 +76,7 @@ define([], function() {
                 root.replaceChildren(...sections.map(nodes => addSection(nodes, readmore)));
                 root.classList.add('local-pdfquiz-lecture-cards');
             }
+            return Practice.enhance();
         },
     };
 });

@@ -46,7 +46,7 @@ if ($cmid) {
     $content = file_rewrite_pluginfile_urls($page->content, 'pluginfile.php', $context->id, 'mod_page', 'content', $page->revision);
     // The native Page viewer uses the same formatting options for author-provided HTML.
     $content = format_text($content, $page->contentformat, ['context' => $context, 'noclean' => true, 'overflowdiv' => true]);
-    lecture_cards::require_legacy_assets($content);
+    lecture_cards::require_assets($content);
 
     echo $OUTPUT->header();
     echo html_writer::link($backurl, get_string('lecturebacktolibrary', 'local_pdfquiz'), ['class' => 'btn btn-link px-0 mb-2']);

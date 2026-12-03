@@ -26,6 +26,7 @@ if ($islecture) {
     $PAGE->requires->css('/local/microlearning/dist/style.css');
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => 'savedlecture',
+        'practiceEnabled' => class_exists(\local_pdfquiz\local\lecture_cards::class),
         'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
         'rev' => filemtime(__DIR__ . '/dist/app.js'),
     ]]);

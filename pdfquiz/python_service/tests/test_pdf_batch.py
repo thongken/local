@@ -14,6 +14,7 @@ QUESTION = {
     "options": {"C": "Third", "B": "Second", "A": "First", "D": "Fourth"},
     "correct_answer": "B",
     "explanation": "The second option matches the source.",
+    "option_explanations": {"A": "The first contradicts it.", "B": "The second matches it."},
 }
 
 
@@ -52,7 +53,7 @@ class PdfBatchTest(unittest.TestCase):
     @patch.object(server, "generate_exercises", return_value={"exercises": []})
     @patch.object(server, "generate_lecture_quiz", return_value={"questions": [QUESTION]})
     @patch.object(server, "generate_lesson", return_value={"title": "Section", "teaching_text": "Content"})
-    def test_lecture_covers_both_sources(self, lesson, _quiz, _exercise):
+    def test_lecture_covers_both_sources_with_aligned_option_feedback(self, lesson, _quiz, _exercise):
         response = self.post([("file", self.first), ("file_1", self.last)], file_count=2, output_type="lecture")
         self.assertEqual(response.status_code, 200, response.text)
         content = response.json()["content"]
@@ -60,6 +61,7 @@ class PdfBatchTest(unittest.TestCase):
         self.assertIn("Second source page one", lesson.call_args.args[0])
         question = content["segments"][-1]["quiz"][0]
         self.assertEqual(question["correct_answer"], "Second")
+        self.assertEqual(question["option_explanations"], ["The first contradicts it.", "The second matches it.", "", ""])
 
     def test_missing_invalid_and_oversized_members_are_rejected(self):
         self.assertEqual(self.post([("file", self.first)], file_count=2).status_code, 400)

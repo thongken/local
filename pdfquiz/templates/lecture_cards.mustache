@@ -66,7 +66,7 @@
                                 <li class="mb-3">
                                     <p class="fw-semibold mb-1">{{question}}</p>
                                     <ul class="mb-1">
-                                        {{#options}}<li>{{.}}</li>{{/options}}
+                                        {{#options}}<li data-practice-feedback="{{feedback}}">{{label}}</li>{{/options}}
                                     </ul>
                                     <details>
                                         <summary>{{#str}} showanswer, local_pdfquiz {{/str}}</summary>

@@ -11,7 +11,7 @@ const card = (title, content) => el('article', {class: 'card mb-3'}, el('div', {
   el('h3', {class: 'h5 card-title'}, title), ...content,
 ]));
 
-export function lectureCards(lecture) {
+export function lectureCards(lecture, renderPractice) {
   const summary = card('Tóm tắt', [paragraph(lecture.summary.short_summary), bulletList(lecture.summary.main_points)]);
 
   const sections = lecture.segments.map(segment => {
@@ -39,7 +39,7 @@ export function lectureCards(lecture) {
       ])))),
     ];
     if (questions.length) {
-      sectionContent.push(details('Câu hỏi ôn tập', el('ol', {}, questions.map(question => el('li', {class: 'mb-2'}, [
+      sectionContent.push(details('Câu hỏi ôn tập', el('ol', {}, questions.map(question => el('li', {class: 'mb-2'}, renderPractice?.(question) || [
         paragraph(question.question),
         Array.isArray(question.options) ? bulletList(question.options) : null,
         details('Xem đáp án', [paragraph(question.correct_answer), paragraph(question.explanation)]),

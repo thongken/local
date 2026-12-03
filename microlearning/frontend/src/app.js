@@ -25,6 +25,7 @@ class App {
   constructor(root, opts) {
     this.root = root; this.kind = opts.kind; this.distUrl = opts.distUrl;
     this.isLecture = opts.outputType === 'lecture';
+    this.renderPractice = opts.renderPractice;
     this.maxSeconds = opts.maxSeconds || MAX_AUDIO_SEC;
     this.rev = opts.rev || '';
     this.keystore = new KeyStore();
@@ -279,7 +280,7 @@ class App {
       };
       const saveBtn = el('button', {type: 'button', class: 'btn btn-success',
         onclick: () => this.saveLecture(args, saveBtn, status)}, S.saveBtn);
-      mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, status]), ...lectureCards(c)]);
+      mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, status]), ...lectureCards(c, this.renderPractice)]);
       heading.focus();
       return;
     }
@@ -369,7 +370,7 @@ class App {
 
 export function init(root, opts) {
   if (opts.kind === 'savedlecture') {
-    mount(root, lectureCards(JSON.parse(root.dataset.lecture)));
+    mount(root, lectureCards(JSON.parse(root.dataset.lecture), opts.renderPractice));
     return;
   }
   new App(root, opts);

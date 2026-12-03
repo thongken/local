@@ -93,7 +93,18 @@ class lecture_cards {
                 $entry[$field] = self::text($value[$field] ?? '');
             }
             if ($withoptions) {
-                $entry['options'] = self::lines($value['options'] ?? []);
+                $entry['options'] = [];
+                $options = $value['options'] ?? [];
+                $reasons = $value['option_explanations'] ?? [];
+                foreach (is_array($options) ? $options : [] as $index => $option) {
+                    $label = self::text($option);
+                    if ($label !== '') {
+                        $entry['options'][] = [
+                            'label' => $label,
+                            'feedback' => is_array($reasons) ? self::text($reasons[$index] ?? '') : '',
+                        ];
+                    }
+                }
             }
             if (array_key_exists('solution', $entry)) {
                 $entry['hasanswer'] = $entry['solution'] !== '' || $entry['expected_answer'] !== '';
@@ -103,10 +114,10 @@ class lecture_cards {
         return $entries;
     }
 
-    /** Enable the card layout for older lectures without rewriting saved Page content. */
-    public static function require_legacy_assets(string $html): void {
+    /** Enable interactive practice and the card layout for older lectures. */
+    public static function require_assets(string $html): void {
         global $PAGE;
-        if (preg_match('/\blocal-pdfquiz-lecture\b(?!-cards)/', $html)) {
+        if (preg_match('/\blocal-pdfquiz-lecture(?:-cards)?\b/', $html)) {
             $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [[
                 'readmore' => get_string('lecturelegacyreadmore', 'local_pdfquiz'),
             ]]);
@@ -118,7 +129,7 @@ class lecture_cards {
         global $PAGE;
         if ($PAGE->cm?->modname === 'page' &&
                 $PAGE->url->compare(new \moodle_url('/mod/page/view.php'), URL_MATCH_BASE)) {
-            self::require_legacy_assets($PAGE->activityrecord->content ?? '');
+            self::require_assets($PAGE->activityrecord->content ?? '');
         }
     }
 }

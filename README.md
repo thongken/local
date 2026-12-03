@@ -253,7 +253,7 @@ Trong cả hai luồng, chọn nhiều PDF hoặc nhiều audio trong một lầ
 ### Sinh viên tạo và lưu nội dung tự học
 
 - **Hỗ trợ quiz** trên thanh điều hướng có ba nguồn Audio, Ghi âm và PDF để tạo tóm tắt và câu hỏi tự luyện.
-- **Hỗ trợ bài giảng** có ba nguồn tương ứng để tạo bài đọc dạng thẻ. Các thẻ có thể chứa ví dụ, bài tập và lời giải tùy nội dung nguồn.
+- **Hỗ trợ bài giảng** có ba nguồn tương ứng để tạo bài đọc dạng thẻ. Trong **Câu hỏi ôn tập**, chọn một phương án để xem phản hồi và giải thích.
 - Sau khi tạo, bấm **Lưu vào lịch sử** rồi mở **Lịch sử Audio và Ghi âm** hoặc **Lịch sử PDF** trong mục đang dùng. Mỗi mục Quiz hoặc Bài giảng mở đúng loại nội dung tương ứng.
 
 ### Giảng viên tạo WAV thuyết minh
