@@ -11,15 +11,15 @@ const card = (title, content) => el('article', {class: 'card mb-3'}, el('div', {
   el('h3', {class: 'h5 card-title'}, title), ...content,
 ]));
 
-export function lectureCards(lecture) {
+export function lectureCards(lecture, renderPractice) {
   const summary = card('Tóm tắt', [paragraph(lecture.summary.short_summary), bulletList(lecture.summary.main_points)]);
 
-  const sections = lecture.segments.map(segment => {
+  const sections = lecture.segments.map((segment, segmentIndex) => {
     const lesson = segment.lesson;
     const takeaways = lesson.key_takeaways;
     const examples = Array.isArray(lesson.examples)
       ? lesson.examples.filter(example => text(example?.title) || text(example?.explanation)) : [];
-    const questions = Array.isArray(segment.quiz) ? segment.quiz.filter(question => text(question?.question)) : [];
+    const questions = Array.isArray(segment.quiz) ? segment.quiz : [];
     const start = text(segment.start_time);
     const end = text(segment.end_time);
     const sectionContent = [
@@ -39,11 +39,16 @@ export function lectureCards(lecture) {
       ])))),
     ];
     if (questions.length) {
-      sectionContent.push(details('Câu hỏi ôn tập', el('ol', {}, questions.map(question => el('li', {class: 'mb-2'}, [
-        paragraph(question.question),
-        Array.isArray(question.options) ? bulletList(question.options) : null,
-        details('Xem đáp án', [paragraph(question.correct_answer), paragraph(question.explanation)]),
-      ])))));
+      const items = questions.map((question, questionIndex) => {
+        if (!text(question?.question)) return null;
+        const control = renderPractice?.(question, `${segmentIndex}-${questionIndex}`);
+        return el('li', {class: 'mb-2'}, control || [
+          paragraph(question.question),
+          Array.isArray(question.options) ? bulletList(question.options) : null,
+          details('Xem đáp án', [paragraph(question.correct_answer), paragraph(question.explanation)]),
+        ]);
+      }).filter(Boolean);
+      if (items.length) sectionContent.push(details('Câu hỏi ôn tập', el('ol', {}, items)));
     }
     return card(lesson.title, sectionContent);
   });

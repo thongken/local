@@ -24,6 +24,7 @@ $PAGE->requires->js_call_amd('local_pdfquiz/personalpdf', 'init', [[
     'historyUrl' => (new moodle_url('/local/pdfquiz/history.php'))->out(false),
     'sesskey' => sesskey(),
     'maxFileBytes' => $maxbytes,
+    'maxFiles' => pdf_source::max_upload_files(),
     'maxPages' => pdf_client::max_pages(),
     'defaultModel' => pdf_client::default_model(),
     'hasSystemKey' => pdf_client::has_system_key(),

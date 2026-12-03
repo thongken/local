@@ -2,6 +2,7 @@
 require_once(__DIR__ . '/../../config.php');
 
 use local_microlearning\local\study_assistant;
+use local_pdfquiz\local\practice_progress;
 use local_pdfquiz\local\student_navigation;
 
 require_login();
@@ -22,7 +23,11 @@ $PAGE->set_heading($title);
 $delete = optional_param('delete', 0, PARAM_INT);
 if ($delete && $_SERVER['REQUEST_METHOD'] === 'POST') {
     require_sesskey();
-    $DB->delete_records('local_pdfquiz_items', ['id' => $delete] + $conditions);
+    if ($islecture) {
+        practice_progress::delete_personal('pdf', $delete, $USER->id);
+    } else {
+        $DB->delete_records('local_pdfquiz_items', ['id' => $delete] + $conditions);
+    }
     redirect($PAGE->url, get_string('deleted', 'local_pdfquiz'), null,
         \core\output\notification::NOTIFY_SUCCESS);
 }

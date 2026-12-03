@@ -27,9 +27,12 @@ function local_microlearning_render_tool(string $kind): void {
     $PAGE->requires->css('/local/microlearning/dist/style.css');
     $appfile = __DIR__ . '/dist/app.js';
     $rev = file_exists($appfile) ? filemtime($appfile) : time();
+    $haspractice = $islecture && class_exists(\local_pdfquiz\local\practice_progress::class);
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => $kind,
         'outputType' => $islecture ? 'lecture' : 'quiz',
+        'practiceEnabled' => $haspractice,
+        'practiceDraftHelp' => $haspractice ? get_string('practicedrafthelp', 'local_pdfquiz') : '',
         'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
         'maxSeconds' => 1800,
         'rev' => $rev,

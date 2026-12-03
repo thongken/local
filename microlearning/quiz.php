@@ -35,6 +35,7 @@ $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
     'rev' => filemtime(__DIR__ . '/dist/coursequiz.js'),
     'maxSeconds' => 1800,
     'maxFileBytes' => min(audio_source::MAX_BYTES, get_max_upload_file_size($CFG->maxbytes, $course->maxbytes)),
+    'maxFiles' => audio_source::max_upload_files(),
     'courseid' => $courseid,
     'section' => $section,
     'beforemod' => $beforemod,

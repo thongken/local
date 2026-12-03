@@ -27,6 +27,68 @@ class pdf_source {
         return (int)ceil(self::max_bytes() / (1024 * 1024));
     }
 
+    /** Maximum number accepted by PHP in one multipart request. */
+    public static function max_upload_files(): int {
+        return max(1, (int)ini_get('max_file_uploads'));
+    }
+
+    /**
+     * Resolve one course file or an ordered batch of uploaded PDFs.
+     * Request-directory copies of course files are removed when Moodle completes the request.
+     */
+    public static function prepare_files(?array $upload, ?\stored_file $stored, int $maxbytes, int $expectedcount): array {
+        if ($stored) {
+            $path = make_request_directory() . '/source.pdf';
+            if (!$stored->copy_content_to($path)) {
+                throw new \moodle_exception('invalidsource', 'local_pdfquiz');
+            }
+            return [['path' => $path, 'filename' => $stored->get_filename()]];
+        }
+
+        $names = (array)($upload['name'] ?? []);
+        $paths = (array)($upload['tmp_name'] ?? []);
+        $errors = (array)($upload['error'] ?? []);
+        $count = count($names);
+        if (!$count || ($expectedcount && $count !== $expectedcount)) {
+            throw new \moodle_exception('pdfuploadfailed', 'local_pdfquiz');
+        }
+        if ($count > self::max_upload_files()) {
+            throw new \moodle_exception('pdfbatchcount', 'local_pdfquiz', '', self::max_upload_files());
+        }
+
+        $mimeinfo = new \finfo(FILEINFO_MIME_TYPE);
+        $totalbytes = 0;
+        $files = [];
+        foreach ($names as $index => $name) {
+            $path = $paths[$index] ?? '';
+            if (($errors[$index] ?? null) !== UPLOAD_ERR_OK || !is_string($name) ||
+                    !is_string($path) || !is_uploaded_file($path)) {
+                throw new \moodle_exception('pdfuploadfailed', 'local_pdfquiz');
+            }
+            $size = (int)filesize($path);
+            self::validate($name, $mimeinfo->file($path) ?: '', $size, $path);
+            $totalbytes += $size;
+            if ($totalbytes > $maxbytes) {
+                throw new \moodle_exception('pdfbatchsize', 'local_pdfquiz', '', (int)floor($maxbytes / 1048576));
+            }
+            $files[] = ['path' => $path, 'filename' => $name];
+        }
+        return $files;
+    }
+
+    /** Identify an upload by its complete, ordered sequence of file contents. */
+    public static function upload_hash(array $files): string {
+        $hashes = [];
+        foreach ($files as $file) {
+            $hash = sha1_file($file['path']);
+            if ($hash === false) {
+                throw new \moodle_exception('pdfuploadfailed', 'local_pdfquiz');
+            }
+            $hashes[] = $hash;
+        }
+        return count($hashes) === 1 ? $hashes[0] : sha1(implode('', $hashes));
+    }
+
     /** Validate filename extension, MIME type, file size, and optionally %PDF- magic header. */
     public static function validate(string $filename, string $mimetype, int $size, ?string $filepath = null): void {
         $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));

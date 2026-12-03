@@ -33,6 +33,7 @@ $PAGE->requires->js_call_amd('local_pdfquiz/coursequiz', 'init', [[
     'section' => $section,
     'beforemod' => $beforemod,
     'maxFileBytes' => $maxbytes,
+    'maxFiles' => pdf_source::max_upload_files(),
     'maxPages' => pdf_client::max_pages(),
     'defaultModel' => pdf_client::default_model(),
     'hasSystemKey' => pdf_client::has_system_key(),

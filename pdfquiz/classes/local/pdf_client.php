@@ -89,10 +89,15 @@ class pdf_client {
      * @return array Decoded JSON response from service
      */
     public static function process_pdf(string $filepath, string $filename, int $numquestions, array $options = []): array {
+        return self::process_pdfs([['path' => $filepath, 'filename' => $filename]], $numquestions, $options);
+    }
+
+    /** Submit one request for all files in their original order. */
+    public static function process_pdfs(array $files, int $numquestions, array $options = []): array {
         if (!function_exists('curl_init')) {
             throw new \moodle_exception('serviceerror', 'local_pdfquiz', '', 'PHP cURL extension is not enabled.');
         }
-        if (!is_readable($filepath)) {
+        if (!$files) {
             throw new \moodle_exception('invalidsource', 'local_pdfquiz');
         }
 
@@ -107,7 +112,8 @@ class pdf_client {
         $enableocr = get_config('local_pdfquiz', 'enableocr');
 
         $postfields = [
-            'file' => new \CURLFile($filepath, 'application/pdf', $filename),
+            'file_count' => (string)count($files),
+            'max_bytes' => (string)pdf_source::max_bytes(),
             'num_questions' => (string)$numquestions,
             'model' => $model,
             'max_pages' => (string)self::max_pages(),
@@ -116,6 +122,13 @@ class pdf_client {
             'output_type' => (string)($options['output_type'] ?? 'quiz'),
             'user_message' => (string)($options['user_message'] ?? ''),
         ];
+        foreach (array_values($files) as $index => $file) {
+            if (!is_readable($file['path'])) {
+                throw new \moodle_exception('invalidsource', 'local_pdfquiz');
+            }
+            $field = $index === 0 ? 'file' : 'file_' . $index;
+            $postfields[$field] = new \CURLFile($file['path'], 'application/pdf', $file['filename']);
+        }
         if ($apikey !== '') {
             $postfields['api_key'] = $apikey;
         }
@@ -153,6 +166,9 @@ class pdf_client {
             }
             throw new \moodle_exception('serviceerror', 'local_pdfquiz', '',
                 'HTTP ' . $status . ': ' . \core_text::substr($detail, 0, 350));
+        }
+        if ((int)($decoded['source_count'] ?? 1) !== count($files)) {
+            throw new \moodle_exception('pdfbatchunavailable', 'local_pdfquiz');
         }
         return $decoded;
     }

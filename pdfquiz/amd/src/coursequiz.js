@@ -1,5 +1,5 @@
 /** Teacher course PDF-to-Quiz frontend controller with AI preview & refinement before saving to Moodle. */
-define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax, Str, LectureEditor) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/pdf_files'], function(Ajax, Str, LectureEditor, PdfFiles) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -21,10 +21,6 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
         return div.innerHTML;
     }
 
-    function formatMB(bytes) {
-        return Math.max(1, Math.round(bytes / (1024 * 1024)));
-    }
-
     return {
         init: async function(cfg) {
             const root = document.getElementById('pdfquiz-course-app');
@@ -39,7 +35,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
                 'rememberkey', 'generatequiz', 'processingpdf', 'savingquiz', 'retrycreatequiz',
                 'quizcreated', 'viewquiz', 'editquestions', 'quizsettings', 'backtocourse',
                 'summary', 'mainpoints', 'segment', 'answer', 'explanation', 'missingapikey',
-                'unsupportedsource', 'pdfsize',
+                ...PdfFiles.stringKeys,
                 'savetomoodle', 'previewheading', 'refineheading', 'refineplaceholder',
                 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
                 'lecturemessage', 'lecturegenerate', 'savelecture', 'lecturecreated', 'viewlecture',
@@ -54,7 +50,6 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
             strKeys.forEach((k, i) => { S[k] = list[i]; });
 
             const sources = Array.isArray(cfg.sources) ? cfg.sources : [];
-            const maxMB = formatMB(cfg.maxFileBytes || (50 * 1024 * 1024));
             const savedKey = cfg.allowUserKey ? (window.localStorage.getItem(KEY_STORAGE) || '') : '';
 
             let pendingResult = null;
@@ -113,8 +108,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
                             </div>
 
                             <div id="pq-upload-wrap" class="mb-3">
-                                <input type="file" id="pq-file" class="form-control" accept=".pdf,application/pdf">
-                                <div class="form-text">PDF (.pdf), tối đa ${maxMB} MB, tối đa ${cfg.maxPages || 100} trang.</div>
+                                <input type="file" id="pq-file" class="form-control" accept=".pdf,application/pdf" multiple>
                             </div>
 
                             <div id="pq-course-wrap" class="mb-3 d-none">
@@ -177,11 +171,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
             modeUpload.addEventListener('change', syncMode);
             modeCourse.addEventListener('change', syncMode);
 
-            fileEl.addEventListener('change', () => {
-                if (!titleEl.value.trim() && fileEl.files && fileEl.files[0]) {
-                    titleEl.value = fileEl.files[0].name.replace(/\.pdf$/i, '');
-                }
-            });
+            const readPdfFiles = PdfFiles.bind(fileEl, cfg, S, titleEl);
             courseSelectEl.addEventListener('change', () => {
                 if (!titleEl.value.trim() && courseSelectEl.value) {
                     const found = sources.find(s => String(s.id) === String(courseSelectEl.value));
@@ -519,17 +509,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
                     titleEl.focus();
                     return;
                 }
-                if (!isCourse) {
-                    const file = fileEl.files && fileEl.files[0];
-                    if (!file || !/\.pdf$/i.test(file.name)) {
-                        showError(S.unsupportedsource, false);
-                        return;
-                    }
-                    if (file.size > cfg.maxFileBytes) {
-                        showError(S.pdfsize.replace('{$a}', maxMB), false);
-                        return;
-                    }
-                } else if (!courseSelectEl.value) {
+                if (isCourse && !courseSelectEl.value) {
                     showError(S.nocoursepdfs, false);
                     return;
                 }
@@ -549,7 +529,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor'], function(Ajax,
                     if (isCourse) {
                         fd.append('sourcefileid', String(courseSelectEl.value));
                     } else {
-                        fd.append('source', fileEl.files[0]);
+                        PdfFiles.append(fd, readPdfFiles());
                     }
                     if (pageFromEl.value) {
                         fd.append('pagefrom', pageFromEl.value);

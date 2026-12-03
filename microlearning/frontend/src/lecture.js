@@ -10,11 +10,12 @@ Mỗi phần phải có ít nhất một bài tập trong exercises, gồm instr
 Có thể thêm quiz ôn tập với 4 lựa chọn nếu nội dung phù hợp.
 summary.short_summary dài 2-3 câu; summary.main_points gồm 3-7 ý chính.
 Trả về đúng JSON, không có markdown bên ngoài:
-{"output_type":"lecture","summary":{"short_summary":"...","main_points":["..."]},"segments":[{"segment_index":1,"segment_summary":"...","lesson":{"title":"...","teaching_text":"...","key_takeaways":["..."],"examples":[{"title":"...","explanation":"..."}]},"exercises":[{"instruction":"...","expected_answer":"...","solution":"..."}],"quiz":[{"question":"...","options":["...","...","...","..."],"correct_answer":"...","explanation":"..."}]}]}`;
+{"output_type":"lecture","summary":{"short_summary":"...","main_points":["..."]},"segments":[{"segment_index":1,"segment_summary":"...","lesson":{"title":"...","teaching_text":"...","key_takeaways":["..."],"examples":[{"title":"...","explanation":"..."}]},"exercises":[{"instruction":"...","expected_answer":"...","solution":"..."}],"quiz":[{"question":"...","options":["...","...","...","..."],"correct_answer":"...","explanation":"...","option_explanations":["...","...","...","..."]}]}]}`;
 
 const LECTURE_RULES = `Important generation rules:
 - Exercises are mandatory, but they must be specific and useful. Write a clear task, a concrete expected answer, and a detailed solution. The solution should explain the reasoning step by step, connect the answer to the transcript, mention important assumptions or common mistakes, and be several sentences long when the topic requires it. Do not use a one-sentence restatement as the solution.
 - Multiple-choice review questions are optional. Decide whether they add value for the topic. You may return zero, one, or several questions; do not force a question into every segment and do not create generic questions just to fill the schema. If included, every question must be grounded in the transcript and have exactly four options.
+- Use the exact correct option text as correct_answer. In option_explanations, give a concise reason for each option in the same order as options, explaining why that choice is correct or what makes it incorrect. Base each reason on the transcript.
 - Never add a quiz field when no suitable review question can be derived from the transcript.`;
 
 const stripFences = text => text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');

@@ -1,5 +1,5 @@
 /** Personal PDF tools for practice quizzes and lesson cards. */
-define(['core/ajax', 'core/str'], function(Ajax, Str) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lecture_practice'], function(Ajax, Str, PdfFiles, Practice) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -15,10 +15,6 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
         return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
     }
 
-    function formatMB(bytes) {
-        return Math.max(1, Math.round(bytes / (1024 * 1024)));
-    }
-
     return {
         init: async function(cfg) {
             const root = document.getElementById('pdfquiz-personal-app');
@@ -32,18 +28,17 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 'geminiapikey', 'apikeyplaceholder', 'apikeysystemconfigured', 'apikeysystemonly',
                 'rememberkey', 'generatepractice', 'processingpdf', 'savehistory', 'savedtohistory',
                 'summary', 'mainpoints', 'segment', 'showanswer', 'answer', 'extractedtext',
-                'unsupportedsource', 'pdfsize', 'open',
+                ...PdfFiles.stringKeys, 'open',
                 'refineheading', 'refineplaceholder', 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
             ];
             if (isLecture) {
-                strKeys.push('lecturegeneratecards', 'lecturecardsunavailable', 'lectureselfstudy');
+                strKeys.push('lecturegeneratecards', 'lecturecardsunavailable', 'lectureselfstudy', 'practicedrafthelp');
             }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
             strKeys.forEach((k, i) => { S[k] = list[i]; });
 
             const sources = Array.isArray(cfg.sources) ? cfg.sources : [];
-            const maxMB = formatMB(cfg.maxFileBytes || (50 * 1024 * 1024));
             const savedKey = cfg.allowUserKey ? (window.localStorage.getItem(KEY_STORAGE) || '') : '';
             let lastOutput = null;
 
@@ -96,9 +91,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                             </div>
 
                             <div id="pp-upload-wrap" class="mb-3">
-                                <input type="file" id="pp-file" class="form-control" accept=".pdf,application/pdf"
-                                       aria-label="${escapeHtml(S.uploadnewpdf)}">
-                                <div class="form-text">PDF (.pdf), tối đa ${maxMB} MB, tối đa ${cfg.maxPages || 100} trang.</div>
+                                <input type="file" id="pp-file" class="form-control" accept=".pdf,application/pdf" multiple>
                             </div>
 
                             <div id="pp-course-wrap" class="mb-3 d-none">
@@ -163,11 +156,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             modeUpload.addEventListener('change', syncMode);
             modeCourse.addEventListener('change', syncMode);
 
-            fileEl.addEventListener('change', () => {
-                if (titleEl && !titleEl.value.trim() && fileEl.files && fileEl.files[0]) {
-                    titleEl.value = fileEl.files[0].name.replace(/\.pdf$/i, '');
-                }
-            });
+            const readPdfFiles = PdfFiles.bind(fileEl, cfg, S, titleEl);
             courseSelectEl.addEventListener('change', () => {
                 if (titleEl && !titleEl.value.trim() && courseSelectEl.value) {
                     const found = sources.find(s => String(s.id) === String(courseSelectEl.value));
@@ -180,9 +169,10 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             function bindHistorySave(getArgs) {
                 const saveBtn = resultBox.querySelector('#pp-save-btn');
                 const saveMsg = resultBox.querySelector('#pp-save-msg');
-                saveBtn.addEventListener('click', async() => {
-                    if (saveBtn.disabled) {
-                        return;
+                let pending;
+                const save = () => {
+                    if (pending) {
+                        return pending;
                     }
                     const args = getArgs();
                     if (!args) {
@@ -190,8 +180,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     }
                     saveBtn.disabled = true;
                     saveMsg.replaceChildren();
-                    try {
-                        const res = await Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0];
+                    pending = Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0].then(res => {
                         const query = new URLSearchParams({id: res.id});
                         if (args.outputtype === 'lecture') {
                             query.set('output', 'lecture');
@@ -201,12 +190,18 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                             ${escapeHtml(S.savedtohistory)}
                             <a href="${escapeHtml(viewUrl)}" class="alert-link ms-2">${escapeHtml(S.open)}</a>
                         </div>`;
-                    } catch (err) {
+                        return {id: res.id, url: viewUrl};
+                    }).catch(err => {
+                        pending = null;
                         saveBtn.disabled = false;
                         const msg = (err && (err.message || err.error)) || 'Could not save to history.';
                         saveMsg.innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(msg)}</div>`;
-                    }
-                });
+                        throw err;
+                    });
+                    return pending;
+                };
+                saveBtn.addEventListener('click', () => save()?.catch(() => {}));
+                return save;
             }
 
             function renderResult(data, title, refineNotice) {
@@ -391,17 +386,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     titleEl.focus();
                     return;
                 }
-                if (!isCourse) {
-                    const file = fileEl.files && fileEl.files[0];
-                    if (!file || !/\.pdf$/i.test(file.name)) {
-                        statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(S.unsupportedsource)}</div>`;
-                        return;
-                    }
-                    if (file.size > cfg.maxFileBytes) {
-                        statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(S.pdfsize.replace('{$a}', maxMB))}</div>`;
-                        return;
-                    }
-                } else if (!courseSelectEl.value) {
+                if (isCourse && !courseSelectEl.value) {
                     statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(S.nocoursepdfs)}</div>`;
                     return;
                 }
@@ -422,7 +407,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     if (isCourse) {
                         fd.append('sourcefileid', String(courseSelectEl.value));
                     } else {
-                        fd.append('source', fileEl.files[0]);
+                        PdfFiles.append(fd, readPdfFiles());
                     }
                     if (pageFromEl.value) {
                         fd.append('pagefrom', pageFromEl.value);
@@ -451,8 +436,8 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         if (!data.lecturehtml || data.content?.output_type !== 'lecture') {
                             throw new Error(S.lecturecardsunavailable);
                         }
-                        const label = (data.filename || '').replace(/\.pdf$/i, '').trim() || S.lectureselfstudy;
-                        const title = Array.from(label).slice(0, 255).join('');
+                        const names = Array.isArray(data.source_names) ? data.source_names : [data.filename || ''];
+                        const title = PdfFiles.title(names) || S.lectureselfstudy;
                         const args = {
                             title, extractedtext: '', content: JSON.stringify(data.content),
                             pagecount: data.pagecount || 1, outputtype: 'lecture',
@@ -461,10 +446,12 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                             <h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(title)}</h3>
                             <div class="mb-3">
                                 <button type="button" id="pp-save-btn" class="btn btn-success">${escapeHtml(S.savehistory)}</button>
+                                <div class="form-text">${escapeHtml(S.practicedrafthelp)}</div>
                                 <div id="pp-save-msg" class="mt-2" role="status"></div>
                             </div>
                             ${data.lecturehtml}`;
-                        bindHistorySave(() => args);
+                        const saveDraft = bindHistorySave(() => args);
+                        await Practice.enhance(resultBox, {source: 'pdf', saveDraft});
                         resultBox.querySelector('h3').focus();
                         return;
                     }

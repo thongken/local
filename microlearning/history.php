@@ -21,7 +21,11 @@ $PAGE->set_heading($title);
 $delete = optional_param('delete', 0, PARAM_INT);
 if ($delete && $_SERVER['REQUEST_METHOD'] === 'POST') {
     require_sesskey();
-    $DB->delete_records('local_microlearning_items', ['id' => $delete] + $conditions);
+    if ($islecture && class_exists(\local_pdfquiz\local\practice_progress::class)) {
+        \local_pdfquiz\local\practice_progress::delete_personal('audio', $delete, $USER->id);
+    } else {
+        $DB->delete_records('local_microlearning_items', ['id' => $delete] + $conditions);
+    }
     redirect($PAGE->url, get_string('deleted', 'local_microlearning'), null,
         \core\output\notification::NOTIFY_SUCCESS);
 }

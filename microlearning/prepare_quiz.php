@@ -22,6 +22,16 @@ $course = quiz_access::course($courseid);
 quiz_access::destination($course, $section, $beforemod);
 quiz_request::validate_settings($kind, $title, $count, $duration, $key);
 $fileid = optional_param('sourcefileid', 0, PARAM_INT);
+$filecount = optional_param('filecount', 0, PARAM_INT);
+if ($fileid) {
+    if ($kind !== 'audio') {
+        throw new invalid_parameter_exception('A recording cannot reference a course file.');
+    }
+    $hash = audio_source::course_file($courseid, $fileid)->get_contenthash();
+} else {
+    $maxbytes = min(audio_source::MAX_BYTES, get_max_upload_file_size($CFG->maxbytes, $course->maxbytes));
+    $hash = audio_source::upload_hash($_FILES['source'] ?? null, $kind, $maxbytes, $filecount);
+}
 $lock = \core\lock\lock_config::get_lock_factory('local_microlearning')->get_lock('prepare_' . $key, 10);
 if (!$lock) {
     throw new moodle_exception('quizbusy', 'local_microlearning');
@@ -32,7 +42,8 @@ try {
         if ((int)$existing->userid !== (int)$USER->id || (int)$existing->courseid !== $courseid ||
                 (int)$existing->sectionnum !== $section || (int)$existing->beforemod !== $beforemod ||
                 $existing->kind !== $kind || $existing->title !== $title || (int)$existing->questioncount !== $count ||
-                (int)$existing->durationsec !== $duration || (int)$existing->sourcefileid !== $fileid) {
+                (int)$existing->durationsec !== $duration || (int)$existing->sourcefileid !== $fileid ||
+                $existing->sourcehash !== $hash) {
             throw new invalid_parameter_exception('This request belongs to another source or destination.');
         }
         $result = ['requestid' => (int)$existing->id];
@@ -40,28 +51,6 @@ try {
             $result['quiz'] = quiz_request::result($existing);
         }
     } else {
-        if ($fileid) {
-            if ($kind !== 'audio') {
-                throw new invalid_parameter_exception('A recording cannot reference a course file.');
-            }
-            $file = audio_source::course_file($courseid, $fileid);
-            $hash = $file->get_contenthash();
-        } else {
-            $upload = $_FILES['source'] ?? null;
-            if (!$upload || $upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'])) {
-                throw new moodle_exception('audiouploadfailed', 'local_microlearning');
-            }
-            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($upload['tmp_name']);
-            $size = filesize($upload['tmp_name']);
-            audio_source::validate($upload['name'], $mime ?: '', $size);
-            if ($kind === 'record' && strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION)) !== 'wav') {
-                throw new invalid_parameter_exception('Recordings must use WAV audio.');
-            }
-            if ($size > get_max_upload_file_size($CFG->maxbytes, $course->maxbytes)) {
-                throw new moodle_exception('audiosize', 'local_microlearning');
-            }
-            $hash = sha1_file($upload['tmp_name']);
-        }
         $request = (object)[
             'requestkey' => $key, 'userid' => $USER->id, 'courseid' => $courseid,
             'sectionnum' => $section, 'beforemod' => $beforemod, 'kind' => $kind,

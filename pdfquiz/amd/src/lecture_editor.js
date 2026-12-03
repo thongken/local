@@ -7,6 +7,7 @@ define([], function() {
         'lectureeditmainpoints', 'lectureedittext', 'lectureedittakeaways', 'lectureeditexamples',
         'lectureeditinstruction', 'lectureeditquestion', 'lectureeditoption', 'lectureeditcorrectanswer',
         'lectureeditselectanswer', 'lectureeditrequired', 'lectureedituniqueoptions',
+        'lectureeditoptionfeedback', 'lectureeditoptionreason',
     ];
 
     function add(parent, tag, className = '', text = '') {
@@ -90,14 +91,27 @@ define([], function() {
             const selected = options.findIndex(input => input.value.trim() === answer);
             correct.value = selected < 0 ? '' : String(selected);
             const explanation = field(row, strings.explanation, question.explanation, 3);
+            const feedback = group(row, strings.lectureeditoptionfeedback);
+            const originalReasons = letters.map((_, i) => String(question.option_explanations?.[i] || '').trim());
+            const reasons = letters.map((letter, i) => field(
+                feedback, strings.lectureeditoptionreason.replace('{$a}', letter), originalReasons[i], 2,
+            ));
             return () => {
                 const answers = options.map(input => input.value.trim());
                 const duplicate = answers.findIndex((value, i) => answers.indexOf(value) !== i);
                 if (duplicate >= 0) {
                     options[duplicate].setCustomValidity(strings.lectureedituniqueoptions);
                 }
-                return {...question, question: prompt.value.trim(), options: answers,
-                    correct_answer: answers[Number(correct.value)], explanation: explanation.value.trim()};
+                const questionText = prompt.value.trim();
+                const correctAnswer = answers[Number(correct.value)];
+                const changed = questionText !== String(question.question ?? '').trim() || correctAnswer !== answer ||
+                    answers.some((value, i) => value !== String(question.options?.[i] ?? '').trim());
+                const optionExplanations = reasons.map((input, i) => {
+                    const reason = input.value.trim();
+                    return changed && reason === originalReasons[i] ? '' : reason;
+                });
+                return {...question, question: questionText, options: answers, correct_answer: correctAnswer,
+                    explanation: explanation.value.trim(), option_explanations: optionExplanations};
             };
         });
         return () => read.map(question => question());

@@ -10,6 +10,9 @@ require_once(__DIR__ . '/../../../../config.php');
 
 use local_pdfquiz\local\pdf_client;
 use local_pdfquiz\local\pdf_source;
+use local_pdfquiz\local\practice_progress;
+use local_pdfquiz\local\practice_questions;
+use local_pdfquiz\external\lecture_practice;
 use local_pdfquiz\local\quiz_access;
 use local_pdfquiz\local\quiz_creator;
 use local_pdfquiz\local\quiz_request;
@@ -75,6 +78,12 @@ try {
     }
     $manual->enrol_user($instance, $teacher->id, $teacherrole);
     $manual->enrol_user($instance, $student->id, $studentrole);
+    $otherstudent = clone $student;
+    unset($otherstudent->id);
+    $otherstudent->username = 'pqother' . $nonce;
+    $otherstudent->email = 'pqother' . $nonce . '@example.invalid';
+    $otherstudent->id = user_create_user($otherstudent, false, false);
+    $manual->enrol_user($instance, $otherstudent->id, $studentrole);
 
     \core\session\manager::set_user($DB->get_record('user', ['id' => $teacher->id]));
     pq_assert(quiz_access::course($course->id)->id == $course->id, 'editing teacher can create a PDF course quiz');
@@ -149,7 +158,33 @@ try {
     $again = quiz_creator::create($request->id, 'Extracted PDF text sample', json_encode($content), 5);
     pq_assert($again['cmid'] === $res['cmid'] && $DB->count_records('quiz', ['course' => $course->id]) == 1, 'idempotent retry does not duplicate Quiz');
 
-    // Test student permissions & personal history save.
+    $draft = $content + ['output_type' => 'lecture'];
+    $draft['segments'][0]['lesson'] = [
+        'title' => 'Introduction',
+        'teaching_text' => 'This is the practice lesson.',
+        'key_takeaways' => ['Review the material'],
+    ];
+    $lecturerequest = clone $request;
+    unset($lecturerequest->id);
+    $lecturerequest->requestkey = bin2hex(random_bytes(16));
+    $lecturerequest->title = 'Generated practice lecture';
+    $lecturerequest->id = $DB->insert_record(quiz_request::TABLE, $lecturerequest);
+    $lecture = \local_pdfquiz\external\create_lecture::execute($lecturerequest->id, json_encode($draft), 5);
+    $lectureid = $lecture['cmid'];
+    $lecturesetup = \core_external\external_api::external_function_info('local_pdfquiz_lecture_practice');
+    pq_assert((bool)$lecturesetup->allowed_from_ajax, 'lecture practice registered for AJAX');
+    $lecturecm = get_coursemodule_from_id('page', $lectureid, $course->id, false, MUST_EXIST);
+    $lecturecontext = context_module::instance($lectureid);
+    $lecturehtml = $DB->get_field('page', 'content', ['id' => $lecturecm->instance], MUST_EXIST);
+    $questions = practice_questions::from_html($lecturehtml);
+    pq_assert(count($questions) === 2, 'published question keys distinguish repeated questions');
+    $legacy = '<div class="local-pdfquiz-lecture"><ol><li><p>Hỏi gì?</p><ul><li>Sai</li><li>Đúng</li></ul>' .
+        '<details><p>Đúng — Lời giải.</p></details></li></ol></div>';
+    $legacyquestions = array_values(practice_questions::from_html($legacy));
+    pq_assert(count($legacyquestions) === 1 && $legacyquestions[0]['correct'] === 1, 'legacy Vietnamese lecture answer is recognised');
+
+    // Each simulated user opens a new page. Rendering the published lecture initialises the previous page theme.
+    $PAGE->reset_theme_and_output();
     \core\session\manager::set_user($DB->get_record('user', ['id' => $student->id]));
     try {
         quiz_access::course($course->id);
@@ -159,6 +194,59 @@ try {
     }
     $saved = \local_pdfquiz\external\save_item::execute('Student PDF Study', 'Extracted text', json_encode($content), 5);
     pq_assert(!empty($saved['id']), 'student can save personal PDF quiz to history');
+
+    $initial = lecture_practice::execute('course', $lectureid);
+    pq_assert(array_column($initial['questions'], 'choice') === [-1, -1], 'course lecture begins unanswered');
+    $key = $initial['questions'][0]['key'];
+    lecture_practice::execute('course', $lectureid, $key, 1);
+    $reloaded = \core_external\external_api::clean_returnvalue(
+        lecture_practice::execute_returns(), lecture_practice::execute('course', $lectureid)
+    );
+    pq_assert(array_column($reloaded['questions'], 'choice') === [1, -1], 'a fresh request restores the selected wrong answer');
+    try {
+        lecture_practice::execute('course', $lectureid, $key, 100);
+        throw new RuntimeException('An out-of-range answer was accepted');
+    } catch (moodle_exception $expected) {
+        pq_assert($expected->errorcode === 'practiceinvalidanswer', 'an invalid choice is rejected by the server');
+    }
+    lecture_practice::execute('course', $lectureid, $key, 0);
+    pq_assert($DB->count_records(practice_progress::TABLE, ['source' => 'course', 'itemid' => $lectureid, 'userid' => $student->id]) === 1,
+        'changing a selection updates the same learner record');
+    try {
+        practice_progress::report($course, $lecturecontext, $questions, 0, 50);
+        throw new RuntimeException('Student allowed to read the teacher report');
+    } catch (required_capability_exception $expected) {
+        echo "PASS: students cannot read the teacher report\n";
+    }
+
+    $personalid = \local_pdfquiz\external\save_item::execute('Private lecture', '', json_encode($draft), 5, 'lecture')['id'];
+    $personal = lecture_practice::execute('pdf', $personalid);
+    pq_assert($personal['questions'][0]['slot'] === '0-0', 'personal question coordinates match the saved lesson');
+    lecture_practice::execute('pdf', $personalid, $personal['questions'][0]['key'], 1);
+    pq_assert(lecture_practice::execute('pdf', $personalid)['questions'][0]['choice'] === 1, 'personal lecture choices are saved');
+
+    $PAGE->reset_theme_and_output();
+    \core\session\manager::set_user($DB->get_record('user', ['id' => $otherstudent->id]));
+    pq_assert(lecture_practice::execute('course', $lectureid)['questions'][0]['choice'] === -1,
+        'a different learner cannot see the first learner’s saved choice');
+    try {
+        lecture_practice::execute('pdf', $personalid);
+        throw new RuntimeException('A different student can access the personal lecture');
+    } catch (moodle_exception $expected) {
+        pq_assert($expected->errorcode === 'noaccess', 'personal lecture progress stays private');
+    }
+
+    $PAGE->reset_theme_and_output();
+    \core\session\manager::set_user($DB->get_record('user', ['id' => $teacher->id]));
+    $report = practice_progress::report($course, $lecturecontext, $questions, 0, 50);
+    pq_assert($report['total'] === 2 && $report['students'][$student->id]->answered === 1 &&
+        $report['students'][$student->id]->correct === 1 && $report['students'][$otherstudent->id]->answered === 0,
+        'teacher sees accurate progress for students who started and students who have not');
+    $groupsource = clone $course;
+    $groupsource->groupmode = SEPARATEGROUPS;
+    assign_capability('moodle/site:accessallgroups', CAP_PROHIBIT, $teacherrole, $lecturecontext->id, true);
+    $report = practice_progress::report($groupsource, $lecturecontext, $questions, 0, 50);
+    pq_assert(!$report['students'], 'a teacher without accessible groups cannot see students in separate-groups mode');
 } catch (Throwable $err) {
     $failure = $err;
 }

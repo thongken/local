@@ -46,14 +46,15 @@ if ($cmid) {
     $content = file_rewrite_pluginfile_urls($page->content, 'pluginfile.php', $context->id, 'mod_page', 'content', $page->revision);
     // The native Page viewer uses the same formatting options for author-provided HTML.
     $content = format_text($content, $page->contentformat, ['context' => $context, 'noclean' => true, 'overflowdiv' => true]);
-    lecture_cards::require_legacy_assets($content);
+    lecture_cards::require_assets($content, ['selector' => '#pdfquiz-course-lecture']
+        + lecture_cards::course_options($cm->id, $page->content));
 
     echo $OUTPUT->header();
     echo html_writer::link($backurl, get_string('lecturebacktolibrary', 'local_pdfquiz'), ['class' => 'btn btn-link px-0 mb-2']);
     if (!$PAGE->activityheader->is_title_allowed()) {
         echo $OUTPUT->heading($cm->get_formatted_name(), 2);
     }
-    echo $content;
+    echo html_writer::div($content, '', ['id' => 'pdfquiz-course-lecture']);
     echo $OUTPUT->footer();
     return;
 }
@@ -70,6 +71,7 @@ $PAGE->requires->js_call_amd('local_pdfquiz/personalpdf', 'init', [[
     'viewBaseUrl' => (new moodle_url('/local/pdfquiz/view.php'))->out(false),
     'sesskey' => sesskey(),
     'maxFileBytes' => min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes)),
+    'maxFiles' => pdf_source::max_upload_files(),
     'maxPages' => pdf_client::max_pages(),
     'defaultModel' => pdf_client::default_model(),
     'hasSystemKey' => pdf_client::has_system_key(),
