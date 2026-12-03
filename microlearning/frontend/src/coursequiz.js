@@ -1,6 +1,6 @@
 import { el, mount, clear } from './dom.js';
 import { KeyStore } from './keystore.js';
-import { decodeAudioBatch, startMic, validateAudioBatch, validateAudioFile, wavBlob } from './audio.js';
+import { decodeAudioBatch, RecordingBuffer, startMic, validateAudioBatch, validateAudioFile, wavBlob } from './audio.js';
 import { Pipeline } from './pipeline.js';
 import { fullTranscript, groupParts } from './segmenter.js';
 import { planQuizParts } from './quizplan.js';
@@ -28,13 +28,20 @@ class CourseQuiz {
     this.lectureEditor = lectureEditor;
     this.editingLecture = false;
     this.processLabel = this.isLecture ? 'Tạo bản nháp bài giảng' : 'Sinh câu hỏi';
-    this.samples = []; this.sampleCount = 0; this.busy = false;
+    this.recordingBuffer = new RecordingBuffer(opts.maxSeconds);
+    this.recording = false;
+    this.busy = false;
     this.created = null; this.quizDraft = null; this.parts = null; this.transcript = null;
     this.onUnload = event => {
       if (this.busy || this.recording || this.micStarting) { event.preventDefault(); event.returnValue = ''; }
     };
     window.addEventListener('beforeunload', this.onUnload);
-    window.addEventListener('pagehide', () => { this.stopRecording(); this.mic?.stop(); this.mic = null; this.pipeline?.cancel(); });
+    window.addEventListener('pagehide', () => {
+      this.stopRecording(false);
+      this.mic?.stop();
+      this.mic = null;
+      this.cancelTranscription();
+    });
     this.render();
     if (this.opts.kind === 'record') queueMicrotask(() => this.startMicMonitor());
   }
@@ -109,7 +116,9 @@ class CourseQuiz {
   }
 
   recordCard() {
-    this.record = button('Bắt đầu ghi âm', () => this.toggleMic(), 'danger');
+    this.record = button(S.startRecord, () => this.toggleMic(), 'danger');
+    this.recordAgain = button(S.restartRecord, () => this.toggleMic(true), 'outline-secondary');
+    this.recordAgain.hidden = true;
     this.micLabel = el('span', {class: 'ml-mic-label'}, 'Đang yêu cầu quyền truy cập micro…');
     this.micMeter = el('div', {class: 'ml-mic-meter', role: 'meter', 'aria-label': 'Mức âm thanh micro',
       'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0},
@@ -118,10 +127,10 @@ class CourseQuiz {
     this.micIndicator = el('div', {class: 'ml-mic-indicator', role: 'status', 'aria-live': 'polite'}, [
       el('span', {class: 'ml-mic-dot', 'aria-hidden': 'true'}), this.micLabel,
     ]);
-    this.recordStatus = el('p', {class: 'form-text mb-0'}, 'Đang kết nối micro…');
+    this.recordStatus = el('p', {class: 'form-text mb-2', role: 'status'}, 'Đang kết nối micro…');
     this.process.disabled = true;
     return card('1. Ghi âm nội dung bài học', [this.micIndicator, this.micMeter,
-      this.recordStatus, this.record,
+      this.recordStatus, el('div', {class: 'd-flex flex-wrap gap-2'}, [this.record, this.recordAgain]),
       el('p', {class: 'form-text mt-2'}, `Ghi âm xong, điền thông tin bên dưới rồi bấm “${this.processLabel}”.`)]);
   }
 
@@ -158,80 +167,117 @@ class CourseQuiz {
       this.showError(error.message);
     } finally {
       this.micStarting = false;
-      this.record.disabled = false;
+      this.updateRecordControls();
     }
   }
 
   handleMicSamples(samples) {
     this.updateMicMeter(samples);
     if (!this.recording) return;
-    const room = this.opts.maxSeconds * SAMPLE_RATE - this.sampleCount;
-    const part = samples.subarray(0, Math.max(0, room));
-    if (part.length) {
-      this.samples.push(part.slice()); this.sampleCount += part.length;
-      if (this.pipelineQueue) this.pipelineQueue.push(part.slice());
-      else this.pipeline?.feed(part);
-    }
-    this.recordStatus.textContent = `Đang ghi ${Math.floor(this.sampleCount / SAMPLE_RATE)} giây / ${this.opts.maxSeconds} giây.`;
-        if (this.sampleCount >= this.opts.maxSeconds * SAMPLE_RATE) this.stopRecording();
+    const part = this.recordingBuffer.append(samples);
+    if (part.length && this.recordingPreparation?.feeding) this.pipeline.feed(part);
+    this.recordStatus.textContent = `Đang ghi ${Math.floor(this.recordingBuffer.sampleCount / SAMPLE_RATE)} giây / ${this.opts.maxSeconds} giây.`;
+    if (this.recordingBuffer.full) this.stopRecording(false);
   }
 
-  async toggleMic() {
-    if (this.busy) return;
-    if (this.recording) { this.stopRecording(); return; }
-    if (this.micStarting) return;
-    if (!this.mic) {
-      this.showError('Micro chưa sẵn sàng. Hãy cấp quyền truy cập micro cho trang này.');
-      return;
-    }
-    this.showError(''); this.samples = []; this.sampleCount = 0; this.requestSignature = null;
-    this.pipeline?.cancel();
-    this.pipeline = null; this.pipelineReady = null; this.pipelineFinish = null;
-    this.pipelineQueue = []; this.recording = true; this.micStarting = true;
-    this.process.disabled = true;
-    this.record.textContent = 'Dừng ghi âm';
-    this.recordStatus.textContent = 'Đang ghi 0 giây…';
-    this.setMicState('recording', 'Micro đang hoạt động · ĐANG GHI');
-    try {
+  updateRecordControls() {
+    if (this.opts.kind !== 'record') return;
+    const hasRecording = this.recordingBuffer.sampleCount > 0;
+    const locked = this.busy || !!this.quizDraft || !!this.created || this.micStarting || this.micStopping;
+    this.record.textContent = this.recording ? S.stopRecord : (hasRecording ? S.resumeRecord : S.startRecord);
+    this.record.disabled = locked || (!this.recording && this.recordingBuffer.full);
+    this.recordAgain.hidden = this.recording || !hasRecording;
+    this.recordAgain.disabled = locked;
+    this.process.disabled = locked || this.recording || !hasRecording;
+  }
+
+  async startPipeline() {
+    const pipeline = new Pipeline({
+      createWorker: name => new Worker(this.opts.distUrl + name + '.worker.js?v=' + this.opts.rev, {type: 'module'}),
+      distUrl: this.opts.distUrl, models: {webgpu: MODEL, wasm: MODEL}, wantWebgpu: !!navigator.gpu,
+      maxSamples: this.opts.maxSeconds * SAMPLE_RATE,
+      onEvent: event => {
+        if (event.type === 'download') this.progress.setStep(S.stepDownload, event.total ? event.loaded / event.total : null);
+        if (event.type === 'item') this.progress.setStep(S.stepTranscribe, event.done / Math.max(1, event.total));
+      },
+    });
+    this.pipeline = pipeline;
+    const {device, model} = await pipeline.start();
+    this.pipelineDevice = device;
+    onReadyEvent(model);
+  }
+
+  prepareRecordingTranscription() {
+    const controller = new AbortController();
+    const preparation = {controller, feeding: false};
+    this.recordingPreparation = preparation;
+    preparation.ready = (async () => {
       if (!await confirmDownload(MODEL)) throw new Error(S.consentDeclined);
-      this.pipeline = new Pipeline({
-        createWorker: name => new Worker(this.opts.distUrl + name + '.worker.js?v=' + this.opts.rev, {type: 'module'}),
-        distUrl: this.opts.distUrl, models: {webgpu: MODEL, wasm: MODEL}, wantWebgpu: !!navigator.gpu,
-        onEvent: event => {
-          if (event.type === 'download') this.progress.setStep(S.stepDownload, event.total ? event.loaded / event.total : null);
-          if (event.type === 'item') this.progress.setStep(S.stepTranscribe, event.done / Math.max(1, event.total));
-        },
-      });
-      this.pipelineReady = this.pipeline.start().then(info => {
-        this.pipelineDevice = info.device;
-        onReadyEvent(info.model);
-        this.pipelineQueue.splice(0).forEach(samples => this.pipeline.feed(samples));
-        this.pipelineQueue = null;
-        return info;
-      });
-      await this.pipelineReady;
-    } catch (error) {
-      if (this.recording) this.stopRecording(false);
-      this.pipeline?.cancel(); this.pipeline = null;
-      this.setMicState(this.mic ? 'recording' : 'error', this.mic ? 'Micro đang hoạt động' : 'Không truy cập được micro');
+      controller.signal.throwIfAborted();
+      await this.startPipeline();
+      controller.signal.throwIfAborted();
+      this.recordingBuffer.chunks.forEach(samples => this.pipeline.feed(samples));
+      preparation.feeding = true;
+    })();
+    preparation.ready.catch(error => {
+      if (this.recordingPreparation !== preparation || this.busy) return;
+      this.cancelTranscription();
+      this.progress.setStep('', null);
       this.showError(error.message);
+    });
+  }
+
+  cancelTranscription() {
+    this.recordingPreparation?.controller.abort();
+    this.recordingPreparation = null;
+    this.pipeline?.cancel();
+    this.pipeline = null;
+  }
+
+  async toggleMic(restart = false) {
+    if (this.busy || this.quizDraft || this.created || this.micStarting || this.micStopping) return;
+    if (this.recording) { await this.stopRecording(); return; }
+    if (!this.mic) {
+      await this.startMicMonitor();
+      if (!this.mic) return;
+    }
+    this.micStarting = true;
+    this.updateRecordControls();
+    try {
+      // Audio buffered by the level monitor while paused belongs to neither segment.
+      await this.mic.flush();
+      if (!this.mic) return;
+      if (restart) {
+        this.cancelTranscription();
+        this.progress.setStep('', null);
+        this.recordingBuffer.reset();
+      }
+      if (this.recordingBuffer.full) return;
+      this.showError('');
+      this.requestSignature = null;
+      this.recording = true;
+      this.recordStatus.textContent = `Đang ghi ${Math.floor(this.recordingBuffer.sampleCount / SAMPLE_RATE)} giây…`;
+      this.setMicState('recording', 'Micro đang hoạt động · ĐANG GHI');
+      if (!this.recordingPreparation) this.prepareRecordingTranscription();
     } finally {
       this.micStarting = false;
-      this.record.disabled = false;
+      this.updateRecordControls();
     }
   }
 
-  stopRecording() {
-    if (this.recording) this.recording = false;
-    if (this.pipeline && !this.pipelineFinish) {
-      const pipeline = this.pipeline, ready = this.pipelineReady;
-      this.pipelineFinish = ready.then(() => pipeline.finish());
-      this.pipelineFinish.catch(() => {});
-    }
-    if (this.record) this.record.textContent = this.sampleCount ? 'Ghi lại từ đầu' : 'Bắt đầu ghi âm';
-    if (this.recordStatus) this.recordStatus.textContent = `Đã ghi ${Math.floor(this.sampleCount / SAMPLE_RATE)} giây. Micro vẫn đang hoạt động. Điền thông tin bên dưới rồi bấm “${this.processLabel}”.`;
-    if (this.mic) this.setMicState('recording', 'Micro đang hoạt động');
-    if (this.process) this.process.disabled = !this.sampleCount;
+  async stopRecording(flush = true) {
+    if (!this.recording || (flush && this.micStopping)) return;
+    this.micStopping = true;
+    this.updateRecordControls();
+    if (flush) await this.mic?.flush();
+    // Keep the active transcription pipeline open so recording can resume at the same timestamp.
+    this.recording = false;
+    this.micStopping = false;
+    const seconds = Math.floor(this.recordingBuffer.sampleCount / SAMPLE_RATE);
+    const limit = this.recordingBuffer.full ? ' Đã đạt giới hạn thời lượng.' : '';
+    this.recordStatus.textContent = `Đã ghi ${seconds} giây.${limit} Bạn có thể tiếp tục, ghi lại hoặc bấm “${this.processLabel}”.`;
+    if (this.mic) this.setMicState('recording', 'Micro sẵn sàng');
+    this.updateRecordControls();
   }
 
   showError(message) {
@@ -299,7 +345,7 @@ class CourseQuiz {
   }
 
   async run() {
-    if (this.busy || this.created || this.quizDraft || this.micStarting) return;
+    if (this.busy || this.created || this.quizDraft || this.micStarting || this.micStopping) return;
     if (this.opts.kind === 'record' && this.recording) {
       this.showError(`Hãy bấm “Dừng ghi âm” trước khi bấm “${this.processLabel}”.`);
       return;
@@ -310,36 +356,34 @@ class CourseQuiz {
     if (!Number.isInteger(count) || count < 1 || count > 30) return this.showError('Số câu hỏi phải từ 1 đến 30.');
     if (!apiKey) return this.showError(S.errNoKey);
     this.key.set(apiKey, this.remember.checked);
-    this.busy = true; this.lock(true); this.stopRecording(); clear(this.result);
+    this.busy = true; this.lock(true); clear(this.result);
     const processingStartedAt = performance.now();
     this.pipelineMetrics = null;
     this.controller = new AbortController();
     const signal = this.controller.signal;
+    const abortTranscription = () => this.cancelTranscription();
+    signal.addEventListener('abort', abortTranscription, {once: true});
     try {
       let files = [];
-      let durationExact;
+      let source;
       if (this.opts.kind === 'audio') {
         files = await this.sourceFiles(signal);
-        const source = await decodeAudioBatch(files, {
+        source = await decodeAudioBatch(files, {
           maxSeconds: this.opts.maxSeconds, maxBytes: this.opts.maxFileBytes, signal,
           onFile: (index, total, name) => this.progress.setStep(`Đang đọc audio ${index}/${total} · ${name}`),
         });
-        durationExact = source.sampleCount / SAMPLE_RATE;
+      } else {
+        if (!this.recordingBuffer.sampleCount) throw new Error(S.errNoRecording);
+        source = this.recordingBuffer;
+      }
+      const durationExact = source.sampleCount / SAMPLE_RATE;
+      const duration = Math.max(1, Math.ceil(durationExact));
+      signal.throwIfAborted();
+      if (this.recordingPreparation) await this.recordingPreparation.ready;
+      if (!this.pipeline) {
         if (!await confirmDownload(MODEL)) throw new Error(S.consentDeclined);
-        this.pipeline = new Pipeline({
-          createWorker: name => new Worker(this.opts.distUrl + name + '.worker.js?v=' + this.opts.rev, {type: 'module'}),
-          distUrl: this.opts.distUrl, models: {webgpu: MODEL, wasm: MODEL}, wantWebgpu: !!navigator.gpu,
-          onEvent: event => {
-            if (event.type === 'download') this.progress.setStep(S.stepDownload, event.total ? event.loaded / event.total : null);
-            if (event.type === 'item') this.progress.setStep(S.stepTranscribe, event.done / Math.max(1, event.total));
-          },
-        });
-        this.pipelineReady = this.pipeline.start().then(info => {
-          this.pipelineDevice = info.device;
-          onReadyEvent(info.model);
-          return info;
-        });
-        await this.pipelineReady;
+        signal.throwIfAborted();
+        await this.startPipeline();
         const step = SAMPLE_RATE * 4;
         for (const samples of source.chunks) {
           for (let offset = 0; offset < samples.length; offset += step) {
@@ -347,19 +391,9 @@ class CourseQuiz {
             this.pipeline.feed(samples.subarray(offset, offset + step));
           }
         }
-        this.pipelineFinish = this.pipeline.finish();
-      } else {
-        if (!this.sampleCount) throw new Error('Hãy ghi âm nội dung trước khi tạo trắc nghiệm.');
-        durationExact = this.sampleCount / SAMPLE_RATE;
       }
-      const duration = Math.max(1, Math.ceil(durationExact));
       signal.throwIfAborted();
-      if (!this.pipelineFinish) throw new Error('Không tìm thấy pipeline phiên âm của bản ghi. Hãy ghi âm lại.');
-      const abort = () => this.pipeline?.cancel();
-      signal.addEventListener('abort', abort, {once: true});
-      let items;
-      try { items = await this.pipelineFinish; }
-      finally { signal.removeEventListener('abort', abort); }
+      const items = await this.pipeline.finish();
       signal.throwIfAborted();
       if (!items.length) throw new Error(S.errNoSpeech);
       this.pipelineMetrics = this.pipeline.getMetrics();
@@ -389,8 +423,10 @@ class CourseQuiz {
     } catch (error) {
       this.showError(error.name === 'AbortError' ? 'Đã hủy xử lý.' : error.message || String(error));
     } finally {
-      this.pipeline?.terminate(); this.pipeline = null;
+      signal.removeEventListener('abort', abortTranscription);
+      this.cancelTranscription();
       this.busy = false; this.lock(false); this.process.disabled = !!this.created || !!this.quizDraft;
+      this.updateRecordControls();
       this.progress.setStep('', null);
     }
   }
@@ -559,9 +595,7 @@ class CourseQuiz {
         const {duration, title, count} = this.pendingQuiz;
         let {files} = this.pendingQuiz;
         if (!files.length) {
-          const samples = new Float32Array(this.sampleCount);
-          let offset = 0; this.samples.forEach(part => { samples.set(part, offset); offset += part.length; });
-          const file = new File([wavBlob(samples)], 'recording.wav', {type: 'audio/wav', lastModified: 0});
+          const file = new File([wavBlob(this.recordingBuffer.toSamples())], 'recording.wav', {type: 'audio/wav', lastModified: 0});
           validateAudioFile(file, this.opts.maxFileBytes);
           files = [file];
         }
@@ -609,10 +643,15 @@ class CourseQuiz {
     this.quizDraft = null; this.parts = null; this.transcript = null; this.created = null;
     this.generated = null; this.requestid = null; this.requestSignature = null;
     this.pendingQuiz = null;
-    this.samples = []; this.sampleCount = 0; this.busy = false;
-    this.pipeline = null; this.pipelineReady = null; this.pipelineFinish = null; this.pipelineQueue = null;
+    this.recordingBuffer.reset();
+    this.busy = false; this.recording = false;
+    this.cancelTranscription();
     clear(this.root);
     this.render();
+    if (this.mic) {
+      this.setMicState('recording', 'Micro sẵn sàng');
+      this.recordStatus.textContent = 'Nhấn “Bắt đầu ghi âm” khi bạn muốn ghi.';
+    }
   }
 
   showCreated(result) {

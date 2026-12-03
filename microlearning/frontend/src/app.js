@@ -1,7 +1,7 @@
 import { el, mount, clear } from './dom.js';
 import { S } from './strings.js';
 import { KeyStore } from './keystore.js';
-import { decodeAudioBatch, MAX_FILE_BYTES, startMic, UserError, validateAudioBatch } from './audio.js';
+import { decodeAudioBatch, MAX_FILE_BYTES, RecordingBuffer, startMic, UserError, validateAudioBatch } from './audio.js';
 import { Pipeline } from './pipeline.js';
 import { fullTranscript, groupParts } from './segmenter.js';
 import { generateQuiz, GeminiError } from './gemini.js';
@@ -30,8 +30,10 @@ class App {
     this.keystore = new KeyStore();
     this.wantWebgpu = typeof navigator !== 'undefined' && !!navigator.gpu;
     this.geminiModel = DEFAULT_GEMINI_MODEL;
-    this.state = { parts: [], content: null, usage: null, durationSec: 0, micStop: null };
+    this.state = { parts: [], content: null, usage: null, durationSec: 0 };
+    this.recordingBuffer = new RecordingBuffer(this.maxSeconds);
     this.render();
+    if (this.kind === 'record') window.addEventListener('pagehide', () => this.stopRecording(false));
   }
 
   render() {
@@ -91,41 +93,68 @@ class App {
   }
 
   renderRecordSource() {
-    this.recordBtn = el('button', { class: 'btn btn-danger', onclick: () => this.toggleRecord() }, S.startRecord);
+    this.recordBtn = el('button', {type: 'button', class: 'btn btn-danger', onclick: () => this.toggleRecord()}, S.startRecord);
+    this.recordAgain = el('button', {type: 'button', class: 'btn btn-outline-secondary',
+      onclick: () => this.toggleRecord(true)}, S.restartRecord);
+    this.recordAgain.hidden = true;
     this.recordStatus = el('div', { class: 'form-text', role: 'status' });
     this.recordHint = `Ghi âm sẽ tự dừng ở phút ${Math.floor(this.maxSeconds / 60)}.`;
     this.recordStatus.textContent = this.recordHint;
-    return el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [this.recordBtn, this.recordStatus]));
+    return el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [
+      el('div', {class: 'd-flex flex-wrap gap-2'}, [this.recordBtn, this.recordAgain]),
+      this.recordStatus,
+    ]));
   }
 
-  async toggleRecord() {
-    if (this.processBtn.disabled || this.recordBtn.disabled) return;
-    if (this.state.micStop) { this.stopRecording(); return; }
+  updateRecordingActions() {
+    if (!this.recordBtn) return;
+    const recording = !!this.mic;
+    const hasRecording = this.recordingBuffer.sampleCount > 0;
+    const locked = this.processBtn.disabled || this.micStarting || this.micStopping;
+    this.recordBtn.textContent = recording ? S.stopRecord : (hasRecording ? S.resumeRecord : S.startRecord);
+    this.recordBtn.classList.toggle('btn-danger', !recording);
+    this.recordBtn.classList.toggle('btn-outline-danger', recording);
+    this.recordBtn.disabled = locked || (!recording && this.recordingBuffer.full);
+    this.recordAgain.hidden = recording || !hasRecording;
+    this.recordAgain.disabled = locked;
+  }
+
+  async toggleRecord(restart = false) {
+    if (this.processBtn.disabled || this.micStarting || (!restart && this.recordBtn.disabled)) return;
+    if (this.mic) { await this.stopRecording(); return; }
     this.showError(null);
-    this.state.samples = [];
-    this.state.sampleCount = 0;
-    this.recordBtn.disabled = true;
-    this.recordStatus.textContent = this.recordHint;
+    this.micStarting = true;
+    this.updateRecordingActions();
     try {
       const h = await startMic({ distUrl: this.distUrl, rev: this.rev, onSamples: (s) => {
-        const remaining = this.maxSeconds * SAMPLE_RATE - this.state.sampleCount;
-        const samples = s.subarray(0, remaining);
-        this.state.samples.push(samples);
-        this.state.sampleCount += samples.length;
-        if (this.state.sampleCount >= this.maxSeconds * SAMPLE_RATE) this.stopRecording();
+        if (!this.mic) return;
+        this.recordingBuffer.append(s);
+        const seconds = Math.floor(this.recordingBuffer.sampleCount / SAMPLE_RATE);
+        this.recordStatus.textContent = `Đang ghi ${seconds} giây / ${this.maxSeconds} giây.`;
+        if (this.recordingBuffer.full) this.stopRecording(false);
       } });
-      this.state.micStop = h.stop;
-      this.recordBtn.textContent = S.stopRecord;
-      this.recordBtn.classList.replace('btn-danger', 'btn-outline-danger');
+      if (restart) this.recordingBuffer.reset();
+      this.mic = h;
+      this.recordStatus.textContent = `Đang ghi từ giây ${Math.floor(this.recordingBuffer.sampleCount / SAMPLE_RATE)}…`;
     } catch (e) { this.showError(errorText(e)); }
-    finally { this.recordBtn.disabled = false; }
+    finally {
+      this.micStarting = false;
+      this.updateRecordingActions();
+    }
   }
-  stopRecording() {
-    if (!this.state.micStop) return;
-    this.state.micStop(); this.state.micStop = null;
-    this.recordStatus.textContent = `Đã ghi ${Math.floor(this.state.sampleCount / SAMPLE_RATE)} giây.`;
-    this.recordBtn.textContent = S.startRecord;
-    this.recordBtn.classList.replace('btn-outline-danger', 'btn-danger');
+  async stopRecording(flush = true) {
+    if (!this.mic || (flush && this.micStopping)) return;
+    const mic = this.mic;
+    this.micStopping = true;
+    this.updateRecordingActions();
+    if (flush) await mic.flush();
+    mic.stop();
+    this.mic = null;
+    this.micStopping = false;
+    const seconds = Math.floor(this.recordingBuffer.sampleCount / SAMPLE_RATE);
+    const limit = this.recordingBuffer.full ? ' Đã đạt giới hạn thời lượng.' : '';
+    this.recordStatus.textContent = `Đã ghi ${seconds} giây.${limit}`;
+    this.updateRecordingActions();
   }
 
   showError(msg) {
@@ -134,7 +163,7 @@ class App {
   }
 
   async onProcess() {
-    if (this.processBtn.disabled || this.recordBtn?.disabled) return;
+    if (this.processBtn.disabled || this.micStarting || this.micStopping) return;
     this.showError(null);
     const apiKey = this.apiKeyInput.value.trim();
     const title = this.titleInput.value.trim();
@@ -142,13 +171,15 @@ class App {
     this.geminiModel = this.modelSelect.value;
     if (!apiKey) return this.showError(S.errNoKey);
     if (this.kind === 'audio' && !files.length) return this.showError(S.errNoFile);
-    if (this.kind === 'record' && !this.state.sampleCount) return this.showError(S.errNoRecording);
+    if (this.kind === 'record' && !this.mic && !this.recordingBuffer.sampleCount) return this.showError(S.errNoRecording);
     if (!title) return this.showError(S.errNoTitle);
     this.keystore.set(apiKey, this.rememberBox.checked);
 
     this.processBtn.disabled = true;
+    this.updateRecordingActions();
     try {
-      this.stopRecording();
+      await this.stopRecording();
+      if (this.kind === 'record' && !this.recordingBuffer.sampleCount) return this.showError(S.errNoRecording);
       if (this.kind === 'audio') validateAudioBatch(files);
       const likelyModel = this.wantWebgpu ? STT_MODELS.webgpu : STT_MODELS.wasm;
       if (!await confirmDownload(likelyModel)) return this.showError(S.consentDeclined);
@@ -157,21 +188,12 @@ class App {
       const signal = this.controller.signal;
       this.cancelBtn.classList.remove('d-none');
       clear(this.resultHost);
-      let source;
-      if (this.kind === 'audio') {
-        source = await decodeAudioBatch(files, {
+      const source = this.kind === 'audio'
+        ? await decodeAudioBatch(files, {
           maxSeconds: this.maxSeconds, signal,
           onFile: (index, total, name) => this.progress.setStep(`${S.stepDecode} ${index}/${total} · ${name}`),
-        });
-      } else {
-        const samples = new Float32Array(this.state.sampleCount);
-        let offset = 0;
-        for (const chunk of this.state.samples) {
-          samples.set(chunk, offset);
-          offset += chunk.length;
-        }
-        source = {chunks: [samples], sampleCount: samples.length};
-      }
+        })
+        : {chunks: [this.recordingBuffer.toSamples()], sampleCount: this.recordingBuffer.sampleCount};
       signal.throwIfAborted();
       this.state.durationSec = Math.max(1, Math.round(source.sampleCount / SAMPLE_RATE));
       this.state.title = title;
@@ -215,6 +237,7 @@ class App {
       this.state.pipeline = null;
       this.controller = null;
       this.processBtn.disabled = false;
+      this.updateRecordingActions();
       this.cancelBtn.classList.add('d-none');
       this.progress.setStep('', null);
     }

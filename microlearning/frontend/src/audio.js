@@ -54,7 +54,43 @@ export async function decodeAudioBatch(files, {maxSeconds, maxBytes, signal, onF
   return {chunks, sampleCount};
 }
 
-/** WAV PCM16, used only to validate a microphone recording with Moodle before creating its Quiz. */
+/** Samples captured across several runs of the microphone in one recording. */
+export class RecordingBuffer {
+  constructor(maxSeconds) {
+    this.maxSamples = Math.floor(maxSeconds * SAMPLE_RATE);
+    this.reset();
+  }
+
+  reset() {
+    this.chunks = [];
+    this.sampleCount = 0;
+  }
+
+  get full() {
+    return this.sampleCount >= this.maxSamples;
+  }
+
+  append(samples) {
+    const part = samples.subarray(0, this.maxSamples - this.sampleCount);
+    if (part.length) {
+      this.chunks.push(part.slice());
+      this.sampleCount += part.length;
+    }
+    return part;
+  }
+
+  toSamples() {
+    const result = new Float32Array(this.sampleCount);
+    let offset = 0;
+    for (const chunk of this.chunks) {
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return result;
+  }
+}
+
+/** WAV PCM16, used to validate a microphone recording with Moodle before saving. */
 export function wavBlob(samples) {
   const data = new ArrayBuffer(44 + samples.length * 2), view = new DataView(data);
   const label = (offset, value) => [...value].forEach((char, index) => view.setUint8(offset + index, char.charCodeAt(0)));
@@ -93,7 +129,7 @@ export async function decodeFile(file, maxSec = MAX_AUDIO_SEC, maxBytes = MAX_FI
   }
 }
 
-/** Bật mic; onSamples nhận Float32Array 16 kHz. Trả về { stop } để dừng. */
+/** Bật mic; onSamples nhận Float32Array 16 kHz. */
 export async function startMic({ distUrl, rev = '', onSamples }) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     throw new UserError('Trình duyệt không hỗ trợ ghi âm (cần HTTPS hoặc localhost).');
@@ -116,7 +152,11 @@ export async function startMic({ distUrl, rev = '', onSamples }) {
   }
   const src = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'mic-capture');
-  node.port.onmessage = (e) => onSamples(e.data);
+  let finishFlush = null;
+  node.port.onmessage = ({data}) => {
+    if (data === 'flushed') finishFlush?.();
+    else onSamples(data);
+  };
   const mute = ctx.createGain();
   mute.gain.value = 0;
   src.connect(node);
@@ -124,9 +164,24 @@ export async function startMic({ distUrl, rev = '', onSamples }) {
   mute.connect(ctx.destination);
   let stopped = false;
   return {
+    async flush() {
+      if (stopped) return;
+      // The monitor can start before a user gesture has resumed the audio context.
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      await new Promise(resolve => {
+        const timeout = setTimeout(() => finishFlush?.(), 500);
+        finishFlush = () => {
+          clearTimeout(timeout);
+          finishFlush = null;
+          resolve();
+        };
+        node.port.postMessage('flush');
+      });
+    },
     stop() {
       if (stopped) return;
       stopped = true;
+      finishFlush?.();
       node.port.onmessage = null;
       stream.getTracks().forEach((t) => t.stop());
       src.disconnect();

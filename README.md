@@ -248,7 +248,7 @@ Tạo một khóa học mẫu, dùng tài khoản có quyền chỉnh sửa ho�
 2. Tạo bản nháp. Bấm **Chỉnh sửa nội dung**, duyệt hoặc sửa từng phần rồi chọn **Áp dụng chỉnh sửa**.
 3. Bấm **Công bố bài giảng**. Moodle tạo tài nguyên **Trang** trong phần học đã chọn. Đăng nhập tài khoản sinh viên và mở Trang đó để kiểm tra các thẻ bài giảng.
 
-Trong cả hai luồng, chọn nhiều PDF hoặc nhiều audio trong một lần tải để tạo một quiz hoặc bài giảng. Hệ thống xử lý theo thứ tự hiện trên form. Giới hạn dung lượng và thời lượng áp dụng cho cả lô. Khoảng trang PDF tính trên tài liệu đã ghép.
+Trong cả hai luồng, chọn nhiều PDF hoặc nhiều audio trong một lần tải để tạo một quiz hoặc bài giảng. Hệ thống xử lý theo thứ tự hiện trên form. Giới hạn dung lượng và thời lượng áp dụng cho cả lô. Khoảng trang PDF tính trên tài liệu đã ghép. Sau khi dừng micro, chọn **Tiếp tục ghi âm** để nối đoạn mới, hoặc **Ghi âm lại từ đầu** để bắt đầu bản ghi mới.
 
 ### Sinh viên tạo và lưu nội dung tự học
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeAudioBatch, validateAudioBatch, validateAudioFile, wavBlob, MAX_FILE_BYTES} from '../src/audio.js';
+import {decodeAudioBatch, RecordingBuffer, validateAudioBatch, validateAudioFile, wavBlob, MAX_FILE_BYTES} from '../src/audio.js';
 import {planQuizParts, questionAllocation} from '../src/quizplan.js';
 import {buildUserPrompt} from '../src/prompt.js';
 import {generateQuiz} from '../src/gemini.js';
@@ -42,6 +42,18 @@ test('requesting fewer questions merges adjacent parts without dropping the tran
   assert.match(buildUserPrompt(planned, {questionCount: 10}), /Tổng cộng ĐÚNG 10 câu/);
   assert.throws(() => planQuizParts(parts, 0));
   assert.throws(() => planQuizParts(parts, 31));
+});
+
+test('resuming uses the remaining duration and restarting clears the earlier samples', () => {
+  const recording = new RecordingBuffer(4 / 16000);
+  recording.append(Float32Array.of(0.25, 0.5));
+  recording.append(Float32Array.of(0.75, 1, -1));
+  assert.equal(recording.full, true);
+  assert.deepEqual([...recording.toSamples()], [0.25, 0.5, 0.75, 1]);
+  recording.reset();
+  recording.append(Float32Array.of(-0.5));
+  assert.equal(recording.full, false);
+  assert.deepEqual([...recording.toSamples()], [-0.5]);
 });
 
 test('audio batches decode in selection order and enforce combined limits', async t => {

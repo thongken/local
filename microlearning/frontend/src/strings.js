@@ -8,6 +8,8 @@ export const S = {
   noFileChosen: 'Chưa chọn file',
   startRecord: 'Bắt đầu ghi âm',
   stopRecord: 'Dừng ghi âm',
+  resumeRecord: 'Tiếp tục ghi âm',
+  restartRecord: 'Ghi âm lại từ đầu',
   titleLabel: 'Tiêu đề',
   titlePlaceholder: 'Đặt tên cho bài này',
   processBtn: 'Xử lý',
