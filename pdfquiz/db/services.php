@@ -2,6 +2,12 @@
 defined('MOODLE_INTERNAL') || die();
 
 $functions = [
+    'local_pdfquiz_lecture_practice' => [
+        'classname' => 'local_pdfquiz\\external\\lecture_practice',
+        'description' => 'Load or save the current user’s lecture review answers.',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_pdfquiz_create_quiz' => [
         'classname' => 'local_pdfquiz\\external\\create_quiz',
         'description' => 'Create a hidden native Moodle Quiz from PDF-generated questions.',

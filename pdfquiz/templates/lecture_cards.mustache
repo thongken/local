@@ -63,7 +63,7 @@
                         <summary>{{#str}} lecturequiz, local_pdfquiz {{/str}}</summary>
                         <ol class="mt-2">
                             {{#quiz}}
-                                <li class="mb-3">
+                                <li class="mb-3" data-practice-slot="{{slot}}">
                                     <p class="fw-semibold mb-1">{{question}}</p>
                                     <ul class="mb-1">
                                         {{#options}}<li data-practice-feedback="{{feedback}}">{{label}}</li>{{/options}}

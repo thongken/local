@@ -10,7 +10,7 @@ class lecture_cards {
 
         $sections = [];
         $segments = $content['segments'] ?? [];
-        foreach (is_array($segments) ? $segments : [] as $segment) {
+        foreach (is_array($segments) ? $segments : [] as $segmentindex => $segment) {
             if (!is_array($segment)) {
                 continue;
             }
@@ -19,7 +19,7 @@ class lecture_cards {
             $takeaways = self::lines($lesson['key_takeaways'] ?? []);
             $examples = self::entries($lesson['examples'] ?? [], ['title', 'explanation']);
             $exercises = self::entries($segment['exercises'] ?? [], ['instruction', 'expected_answer', 'solution']);
-            $quiz = self::entries($segment['quiz'] ?? [], ['question', 'correct_answer', 'explanation'], true);
+            $quiz = self::entries($segment['quiz'] ?? [], ['question', 'correct_answer', 'explanation'], (string)$segmentindex);
             if ($text === '' && !$takeaways && !$examples && !$exercises && !$quiz) {
                 continue;
             }
@@ -82,9 +82,9 @@ class lecture_cards {
     }
 
     /** Keep only the expected text fields before passing content to the escaping template. */
-    private static function entries($values, array $fields, bool $withoptions = false): array {
+    private static function entries($values, array $fields, ?string $segment = null): array {
         $entries = [];
-        foreach (is_array($values) ? $values : [] as $value) {
+        foreach (is_array($values) ? $values : [] as $index => $value) {
             if (!is_array($value)) {
                 continue;
             }
@@ -92,18 +92,16 @@ class lecture_cards {
             foreach ($fields as $field) {
                 $entry[$field] = self::text($value[$field] ?? '');
             }
-            if ($withoptions) {
+            if ($segment !== null) {
+                $entry['slot'] = "$segment-$index";
                 $entry['options'] = [];
                 $options = $value['options'] ?? [];
                 $reasons = $value['option_explanations'] ?? [];
-                foreach (is_array($options) ? $options : [] as $index => $option) {
-                    $label = self::text($option);
-                    if ($label !== '') {
-                        $entry['options'][] = [
-                            'label' => $label,
-                            'feedback' => is_array($reasons) ? self::text($reasons[$index] ?? '') : '',
-                        ];
-                    }
+                foreach (is_array($options) ? $options : [] as $optionindex => $option) {
+                    $entry['options'][] = [
+                        'label' => self::text($option),
+                        'feedback' => is_array($reasons) ? self::text($reasons[$optionindex] ?? '') : '',
+                    ];
                 }
             }
             if (array_key_exists('solution', $entry)) {
@@ -114,14 +112,27 @@ class lecture_cards {
         return $entries;
     }
 
-    /** Enable interactive practice and the card layout for older lectures. */
-    public static function require_assets(string $html): void {
+    /** Enable practice and upgrade older Page layouts on display. */
+    public static function require_assets(string $html, array $options = []): void {
         global $PAGE;
-        if (preg_match('/\blocal-pdfquiz-lecture(?:-cards)?\b/', $html)) {
-            $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [[
+        if (practice_questions::is_lecture($html)) {
+            $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [$options + [
                 'readmore' => get_string('lecturelegacyreadmore', 'local_pdfquiz'),
             ]]);
         }
+    }
+
+    public static function course_options(int $cmid, string $html): array {
+        $context = \context_module::instance($cmid);
+        $questions = practice_questions::from_html($html);
+        $options = [];
+        if ($questions && practice_progress::can_answer_course($context)) {
+            $options['progress'] = practice_progress::configuration('course', $cmid, $questions);
+        }
+        if ($questions && has_capability(practice_progress::REPORT_CAPABILITY, $context)) {
+            $options['report'] = (new \moodle_url('/local/pdfquiz/lecture_progress.php', ['id' => $cmid]))->out(false);
+        }
+        return $options;
     }
 
     /** Handle students opening a published lecture directly from the course index. */
@@ -129,7 +140,10 @@ class lecture_cards {
         global $PAGE;
         if ($PAGE->cm?->modname === 'page' &&
                 $PAGE->url->compare(new \moodle_url('/mod/page/view.php'), URL_MATCH_BASE)) {
-            self::require_assets($PAGE->activityrecord->content ?? '');
+            $html = $PAGE->activityrecord->content ?? '';
+            if (practice_questions::is_lecture($html)) {
+                self::require_assets($html, ['selector' => '.generalbox.center.clearfix'] + self::course_options($PAGE->cm->id, $html));
+            }
         }
     }
 }

@@ -32,7 +32,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                 'refineheading', 'refineplaceholder', 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
             ];
             if (isLecture) {
-                strKeys.push('lecturegeneratecards', 'lecturecardsunavailable', 'lectureselfstudy');
+                strKeys.push('lecturegeneratecards', 'lecturecardsunavailable', 'lectureselfstudy', 'practicedrafthelp');
             }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
@@ -169,9 +169,10 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
             function bindHistorySave(getArgs) {
                 const saveBtn = resultBox.querySelector('#pp-save-btn');
                 const saveMsg = resultBox.querySelector('#pp-save-msg');
-                saveBtn.addEventListener('click', async() => {
-                    if (saveBtn.disabled) {
-                        return;
+                let pending;
+                const save = () => {
+                    if (pending) {
+                        return pending;
                     }
                     const args = getArgs();
                     if (!args) {
@@ -179,8 +180,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                     }
                     saveBtn.disabled = true;
                     saveMsg.replaceChildren();
-                    try {
-                        const res = await Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0];
+                    pending = Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0].then(res => {
                         const query = new URLSearchParams({id: res.id});
                         if (args.outputtype === 'lecture') {
                             query.set('output', 'lecture');
@@ -190,12 +190,18 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                             ${escapeHtml(S.savedtohistory)}
                             <a href="${escapeHtml(viewUrl)}" class="alert-link ms-2">${escapeHtml(S.open)}</a>
                         </div>`;
-                    } catch (err) {
+                        return {id: res.id, url: viewUrl};
+                    }).catch(err => {
+                        pending = null;
                         saveBtn.disabled = false;
                         const msg = (err && (err.message || err.error)) || 'Could not save to history.';
                         saveMsg.innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(msg)}</div>`;
-                    }
-                });
+                        throw err;
+                    });
+                    return pending;
+                };
+                saveBtn.addEventListener('click', () => save()?.catch(() => {}));
+                return save;
             }
 
             function renderResult(data, title, refineNotice) {
@@ -440,11 +446,12 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                             <h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(title)}</h3>
                             <div class="mb-3">
                                 <button type="button" id="pp-save-btn" class="btn btn-success">${escapeHtml(S.savehistory)}</button>
+                                <div class="form-text">${escapeHtml(S.practicedrafthelp)}</div>
                                 <div id="pp-save-msg" class="mt-2" role="status"></div>
                             </div>
                             ${data.lecturehtml}`;
-                        bindHistorySave(() => args);
-                        await Practice.enhance(resultBox);
+                        const saveDraft = bindHistorySave(() => args);
+                        await Practice.enhance(resultBox, {source: 'pdf', saveDraft});
                         resultBox.querySelector('h3').focus();
                         return;
                     }

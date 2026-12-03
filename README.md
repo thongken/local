@@ -247,13 +247,14 @@ Tạo một khóa học mẫu, dùng tài khoản có quyền chỉnh sửa ho�
 1. Trong cùng phần học, chọn **Thêm nội dung → Hoạt động → Bài học → Thêm**, rồi chọn PDF, Audio hoặc Ghi âm trực tiếp.
 2. Tạo bản nháp. Bấm **Chỉnh sửa nội dung**, duyệt hoặc sửa từng phần rồi chọn **Áp dụng chỉnh sửa**.
 3. Bấm **Công bố bài giảng**. Moodle tạo tài nguyên **Trang** trong phần học đã chọn. Đăng nhập tài khoản sinh viên và mở Trang đó để kiểm tra các thẻ bài giảng.
+4. Đăng nhập lại bằng tài khoản giảng viên, mở bài giảng và chọn **Tiến độ ôn tập** để xem số câu đã làm, số câu đúng và trạng thái của từng sinh viên.
 
 Trong cả hai luồng, chọn nhiều PDF hoặc nhiều audio trong một lần tải để tạo một quiz hoặc bài giảng. Hệ thống xử lý theo thứ tự hiện trên form. Giới hạn dung lượng và thời lượng áp dụng cho cả lô. Khoảng trang PDF tính trên tài liệu đã ghép. Sau khi dừng micro, chọn **Tiếp tục ghi âm** để nối đoạn mới, hoặc **Ghi âm lại từ đầu** để bắt đầu bản ghi mới.
 
 ### Sinh viên tạo và lưu nội dung tự học
 
 - **Hỗ trợ quiz** trên thanh điều hướng có ba nguồn Audio, Ghi âm và PDF để tạo tóm tắt và câu hỏi tự luyện.
-- **Hỗ trợ bài giảng** có ba nguồn tương ứng để tạo bài đọc dạng thẻ. Trong **Câu hỏi ôn tập**, chọn một phương án để xem phản hồi và giải thích.
+- **Hỗ trợ bài giảng** có ba nguồn tương ứng để tạo bài đọc dạng thẻ. Trong **Câu hỏi ôn tập**, chọn một phương án để xem phản hồi và giải thích. Moodle tự lưu đáp án để bạn tiếp tục sau khi tải lại trang. Bài tự học được lưu vào lịch sử riêng khi bạn trả lời câu đầu tiên.
 - Sau khi tạo, bấm **Lưu vào lịch sử** rồi mở **Lịch sử Audio và Ghi âm** hoặc **Lịch sử PDF** trong mục đang dùng. Mỗi mục Quiz hoặc Bài giảng mở đúng loại nội dung tương ứng.
 
 ### Giảng viên tạo WAV thuyết minh

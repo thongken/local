@@ -23,10 +23,18 @@ $PAGE->set_heading(s($item->title));
 $historyurl = new moodle_url('/local/microlearning/history.php', $params);
 
 if ($islecture) {
+    $haspractice = class_exists(\local_pdfquiz\local\practice_progress::class);
+    $progress = null;
+    if ($haspractice) {
+        $decoded = json_decode($item->content, true);
+        $questions = \local_pdfquiz\local\practice_questions::from_content(is_array($decoded) ? $decoded : null);
+        $progress = \local_pdfquiz\local\practice_progress::configuration('audio', $id, $questions);
+    }
     $PAGE->requires->css('/local/microlearning/dist/style.css');
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => 'savedlecture',
-        'practiceEnabled' => class_exists(\local_pdfquiz\local\lecture_cards::class),
+        'practiceEnabled' => $haspractice,
+        'practiceProgress' => $progress,
         'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
         'rev' => filemtime(__DIR__ . '/dist/app.js'),
     ]]);

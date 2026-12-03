@@ -25,7 +25,8 @@ class App {
   constructor(root, opts) {
     this.root = root; this.kind = opts.kind; this.distUrl = opts.distUrl;
     this.isLecture = opts.outputType === 'lecture';
-    this.renderPractice = opts.renderPractice;
+    this.practiceModule = opts.practiceModule;
+    this.practiceDraftHelp = opts.practiceDraftHelp;
     this.maxSeconds = opts.maxSeconds || MAX_AUDIO_SEC;
     this.rev = opts.rev || '';
     this.keystore = new KeyStore();
@@ -257,7 +258,7 @@ class App {
     });
     this.controller?.signal.throwIfAborted();
     this.state.content = content; this.state.usage = usage;
-    this.renderResult();
+    await this.renderResult();
   }
 
   /** Vô hiệu hóa nút + đổi chữ sang trạng thái đang chạy trong lúc chờ promise, rồi khôi phục. */
@@ -269,7 +270,7 @@ class App {
     finally { btn.disabled = false; btn.textContent = original; }
   }
 
-  renderResult() {
+  async renderResult() {
     const c = this.state.content;
     if (this.isLecture) {
       const heading = el('h2', {class: 'h4 mb-3', tabindex: '-1'}, this.state.title);
@@ -278,9 +279,11 @@ class App {
         kind: this.kind, title: this.state.title, transcript: '', content: JSON.stringify(c),
         durationsec: Math.max(1, this.state.durationSec), outputtype: 'lecture',
       };
-      const saveBtn = el('button', {type: 'button', class: 'btn btn-success',
-        onclick: () => this.saveLecture(args, saveBtn, status)}, S.saveBtn);
-      mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, status]), ...lectureCards(c, this.renderPractice)]);
+      const saveBtn = el('button', {type: 'button', class: 'btn btn-success'}, S.saveBtn);
+      const saveDraft = this.bindLectureSave(args, saveBtn, status);
+      const renderPractice = await this.practiceModule?.renderer({source: 'audio', saveDraft});
+      const hint = renderPractice ? el('div', {class: 'form-text'}, this.practiceDraftHelp) : null;
+      mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, hint, status]), ...lectureCards(c, renderPractice)]);
       heading.focus();
       return;
     }
@@ -330,24 +333,34 @@ class App {
     const {id} = await callAjax('local_microlearning_save_item', args);
     const query = new URLSearchParams({id});
     if (args.outputtype === 'lecture') query.set('output', 'lecture');
-    const url = this.distUrl.replace(/\/dist\/$/, '/') + 'view.php?' + query;
+    return {id, url: this.distUrl.replace(/\/dist\/$/, '/') + 'view.php?' + query};
+  }
+
+  savedNotice(url) {
     return el('div', {class: 'alert alert-success'}, [S.savedOk + ' ',
       el('a', {href: url, class: 'alert-link'}, S.viewResultBtn)]);
   }
 
-  async saveLecture(args, button, status) {
-    if (button.disabled) return;
-    button.disabled = true;
-    button.textContent = S.savingBtn;
-    clear(status);
-    try {
-      mount(status, await this.saveItem(args));
-    } catch (error) {
-      mount(status, el('div', {class: 'alert alert-danger'}, errorText(error)));
-      button.disabled = false;
-    } finally {
-      button.textContent = S.saveBtn;
-    }
+  bindLectureSave(args, button, status) {
+    let pending;
+    const save = () => {
+      if (pending) return pending;
+      button.disabled = true;
+      button.textContent = S.savingBtn;
+      clear(status);
+      pending = this.saveItem(args).then(item => {
+        mount(status, this.savedNotice(item.url));
+        return item;
+      }).catch(error => {
+        pending = null;
+        button.disabled = false;
+        mount(status, el('div', {class: 'alert alert-danger'}, errorText(error)));
+        throw error;
+      }).finally(() => { button.textContent = S.saveBtn; });
+      return pending;
+    };
+    button.addEventListener('click', () => save().catch(() => {}));
+    return save;
   }
 
   async save() {
@@ -356,21 +369,22 @@ class App {
     if (errs.length) return this.showError('Nội dung không hợp lệ: ' + errs.slice(0, 3).join('; '));
     try {
       this.progress.setStep(S.stepSaving);
-      const message = await this.saveItem({
+      const {url} = await this.saveItem({
         kind: this.kind, title: this.titleInput.value.trim(),
         transcript: this.state.transcript, content: JSON.stringify(this.state.content),
         durationsec: this.state.durationSec,
       });
       this.progress.setStep('', null);
-      mount(this.errorHost, message);
+      mount(this.errorHost, this.savedNotice(url));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) { this.showError(errorText(e)); }
   }
 }
 
-export function init(root, opts) {
+export async function init(root, opts) {
   if (opts.kind === 'savedlecture') {
-    mount(root, lectureCards(JSON.parse(root.dataset.lecture), opts.renderPractice));
+    const renderPractice = await opts.practiceModule?.renderer({progress: opts.practiceProgress});
+    mount(root, lectureCards(JSON.parse(root.dataset.lecture), renderPractice));
     return;
   }
   new App(root, opts);

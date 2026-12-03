@@ -2,6 +2,8 @@
 require_once(__DIR__ . '/../../config.php');
 
 use local_pdfquiz\local\lecture_cards;
+use local_pdfquiz\local\practice_progress;
+use local_pdfquiz\local\practice_questions;
 use local_pdfquiz\local\visibility;
 
 require_login();
@@ -27,8 +29,13 @@ $PAGE->set_title(s($item->title));
 $PAGE->set_heading(s($item->title));
 $historyurl = new moodle_url('/local/pdfquiz/history.php', $params);
 $cards = $islecture ? lecture_cards::render($content) : '';
-lecture_cards::require_assets($cards);
-
+if ($cards !== '') {
+    $questions = practice_questions::from_content($content);
+    lecture_cards::require_assets($cards, [
+        'selector' => '#pdfquiz-personal-lecture',
+        'progress' => practice_progress::configuration('pdf', $id, $questions),
+    ]);
+}
 echo $OUTPUT->header();
 
 $meta = get_string('vis_' . $item->visibility, 'local_pdfquiz') . ' · '
@@ -40,7 +47,8 @@ if ($owner && !$isowner) {
 echo html_writer::tag('p', s($meta), ['class' => 'text-muted']);
 if ($islecture) {
     echo html_writer::link($historyurl, get_string('lecturehistory', 'local_pdfquiz'), ['class' => 'btn btn-secondary mb-3']);
-    echo $cards !== '' ? $cards : $OUTPUT->notification(get_string('lecturecardsunavailable', 'local_pdfquiz'), 'info');
+    echo $cards !== '' ? html_writer::div($cards, '', ['id' => 'pdfquiz-personal-lecture'])
+        : $OUTPUT->notification(get_string('lecturecardsunavailable', 'local_pdfquiz'), 'info');
     echo $OUTPUT->footer();
     return;
 }
