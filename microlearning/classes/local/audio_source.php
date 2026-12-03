@@ -13,6 +13,52 @@ class audio_source {
         'ogg' => ['audio/ogg', 'application/ogg', 'audio/vorbis'],
     ];
 
+    /** Maximum number accepted by PHP in one multipart request. */
+    public static function max_upload_files(): int {
+        return max(1, (int)ini_get('max_file_uploads'));
+    }
+
+    /** Validate the complete upload and identify its bytes in selection order. */
+    public static function upload_hash(?array $upload, string $kind, int $maxbytes, int $expectedcount): string {
+        $names = (array)($upload['name'] ?? []);
+        $paths = (array)($upload['tmp_name'] ?? []);
+        $errors = (array)($upload['error'] ?? []);
+        $count = count($names);
+        if (!$count || ($expectedcount && $count !== $expectedcount)) {
+            throw new \moodle_exception('audiouploadfailed', 'local_microlearning');
+        }
+        $limit = $kind === 'record' ? 1 : self::max_upload_files();
+        if ($count > $limit) {
+            throw new \moodle_exception('audiobatchcount', 'local_microlearning', '', $limit);
+        }
+
+        $mimeinfo = new \finfo(FILEINFO_MIME_TYPE);
+        $totalbytes = 0;
+        $hashes = [];
+        foreach ($names as $index => $name) {
+            $path = $paths[$index] ?? '';
+            if (($errors[$index] ?? null) !== UPLOAD_ERR_OK || !is_string($name) ||
+                    !is_string($path) || !is_uploaded_file($path)) {
+                throw new \moodle_exception('audiouploadfailed', 'local_microlearning');
+            }
+            $size = (int)filesize($path);
+            self::validate($name, $mimeinfo->file($path) ?: '', $size);
+            if ($kind === 'record' && strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'wav') {
+                throw new \invalid_parameter_exception('Recordings must use WAV audio.');
+            }
+            $totalbytes += $size;
+            if ($totalbytes > $maxbytes) {
+                throw new \moodle_exception('audiobatchsize', 'local_microlearning', '', (int)floor($maxbytes / 1048576));
+            }
+            $hash = sha1_file($path);
+            if ($hash === false) {
+                throw new \moodle_exception('audiouploadfailed', 'local_microlearning');
+            }
+            $hashes[] = $hash;
+        }
+        return $count === 1 ? $hashes[0] : sha1(implode('', $hashes));
+    }
+
     public static function validate(string $filename, string $mimetype, int $size): void {
         $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
         $mimetype = strtolower(trim(explode(';', $mimetype)[0]));

@@ -26,6 +26,34 @@ export function validateAudioFile(file, maxBytes = MAX_FILE_BYTES) {
   }
 }
 
+/** Enforce a shared upload budget for all selected files. */
+export function validateAudioBatch(files, maxBytes = MAX_FILE_BYTES, maxFiles = Infinity) {
+  if (!files.length) throw new UserError('Hãy chọn ít nhất một tệp audio.');
+  if (files.length > maxFiles) throw new UserError(`Bạn có thể chọn tối đa ${maxFiles} tệp audio mỗi lượt.`);
+  if (files.some(file => !file.size) || files.reduce((size, file) => size + file.size, 0) > maxBytes) {
+    throw new UserError(`Các tệp phải có dữ liệu và tổng dung lượng tối đa ${Math.floor(maxBytes / 1024 / 1024)} MB.`);
+  }
+}
+
+/** Decode in selection order so timestamps run continuously across the files. */
+export async function decodeAudioBatch(files, {maxSeconds, maxBytes, signal, onFile = () => {}}) {
+  validateAudioBatch(files, maxBytes);
+  const chunks = [];
+  let sampleCount = 0;
+  for (const [index, file] of files.entries()) {
+    signal.throwIfAborted();
+    onFile(index + 1, files.length, file.name);
+    const samples = await decodeFile(file, maxSeconds, maxBytes);
+    signal.throwIfAborted();
+    sampleCount += samples.length;
+    if (sampleCount > maxSeconds * SAMPLE_RATE) {
+      throw new UserError(`Tổng thời lượng audio vượt giới hạn ${Math.floor(maxSeconds / 60)} phút.`);
+    }
+    chunks.push(samples);
+  }
+  return {chunks, sampleCount};
+}
+
 /** WAV PCM16, used only to validate a microphone recording with Moodle before creating its Quiz. */
 export function wavBlob(samples) {
   const data = new ArrayBuffer(44 + samples.length * 2), view = new DataView(data);

@@ -1,5 +1,5 @@
 /** Personal PDF tools for practice quizzes and lesson cards. */
-define(['core/ajax', 'core/str'], function(Ajax, Str) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files'], function(Ajax, Str, PdfFiles) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -15,10 +15,6 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
         return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
     }
 
-    function formatMB(bytes) {
-        return Math.max(1, Math.round(bytes / (1024 * 1024)));
-    }
-
     return {
         init: async function(cfg) {
             const root = document.getElementById('pdfquiz-personal-app');
@@ -32,7 +28,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                 'geminiapikey', 'apikeyplaceholder', 'apikeysystemconfigured', 'apikeysystemonly',
                 'rememberkey', 'generatepractice', 'processingpdf', 'savehistory', 'savedtohistory',
                 'summary', 'mainpoints', 'segment', 'showanswer', 'answer', 'extractedtext',
-                'unsupportedsource', 'pdfsize', 'open',
+                ...PdfFiles.stringKeys, 'open',
                 'refineheading', 'refineplaceholder', 'refinebutton', 'refining', 'refinedsuccess', 'refineempty',
             ];
             if (isLecture) {
@@ -43,7 +39,6 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             strKeys.forEach((k, i) => { S[k] = list[i]; });
 
             const sources = Array.isArray(cfg.sources) ? cfg.sources : [];
-            const maxMB = formatMB(cfg.maxFileBytes || (50 * 1024 * 1024));
             const savedKey = cfg.allowUserKey ? (window.localStorage.getItem(KEY_STORAGE) || '') : '';
             let lastOutput = null;
 
@@ -96,9 +91,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                             </div>
 
                             <div id="pp-upload-wrap" class="mb-3">
-                                <input type="file" id="pp-file" class="form-control" accept=".pdf,application/pdf"
-                                       aria-label="${escapeHtml(S.uploadnewpdf)}">
-                                <div class="form-text">PDF (.pdf), tối đa ${maxMB} MB, tối đa ${cfg.maxPages || 100} trang.</div>
+                                <input type="file" id="pp-file" class="form-control" accept=".pdf,application/pdf" multiple>
                             </div>
 
                             <div id="pp-course-wrap" class="mb-3 d-none">
@@ -163,11 +156,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
             modeUpload.addEventListener('change', syncMode);
             modeCourse.addEventListener('change', syncMode);
 
-            fileEl.addEventListener('change', () => {
-                if (titleEl && !titleEl.value.trim() && fileEl.files && fileEl.files[0]) {
-                    titleEl.value = fileEl.files[0].name.replace(/\.pdf$/i, '');
-                }
-            });
+            const readPdfFiles = PdfFiles.bind(fileEl, cfg, S, titleEl);
             courseSelectEl.addEventListener('change', () => {
                 if (titleEl && !titleEl.value.trim() && courseSelectEl.value) {
                     const found = sources.find(s => String(s.id) === String(courseSelectEl.value));
@@ -391,17 +380,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     titleEl.focus();
                     return;
                 }
-                if (!isCourse) {
-                    const file = fileEl.files && fileEl.files[0];
-                    if (!file || !/\.pdf$/i.test(file.name)) {
-                        statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(S.unsupportedsource)}</div>`;
-                        return;
-                    }
-                    if (file.size > cfg.maxFileBytes) {
-                        statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(S.pdfsize.replace('{$a}', maxMB))}</div>`;
-                        return;
-                    }
-                } else if (!courseSelectEl.value) {
+                if (isCourse && !courseSelectEl.value) {
                     statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(S.nocoursepdfs)}</div>`;
                     return;
                 }
@@ -422,7 +401,7 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                     if (isCourse) {
                         fd.append('sourcefileid', String(courseSelectEl.value));
                     } else {
-                        fd.append('source', fileEl.files[0]);
+                        PdfFiles.append(fd, readPdfFiles());
                     }
                     if (pageFromEl.value) {
                         fd.append('pagefrom', pageFromEl.value);
@@ -451,8 +430,8 @@ define(['core/ajax', 'core/str'], function(Ajax, Str) {
                         if (!data.lecturehtml || data.content?.output_type !== 'lecture') {
                             throw new Error(S.lecturecardsunavailable);
                         }
-                        const label = (data.filename || '').replace(/\.pdf$/i, '').trim() || S.lectureselfstudy;
-                        const title = Array.from(label).slice(0, 255).join('');
+                        const names = Array.isArray(data.source_names) ? data.source_names : [data.filename || ''];
+                        const title = PdfFiles.title(names) || S.lectureselfstudy;
                         const args = {
                             title, extractedtext: '', content: JSON.stringify(data.content),
                             pagecount: data.pagecount || 1, outputtype: 'lecture',

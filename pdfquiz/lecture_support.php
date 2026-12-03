@@ -70,6 +70,7 @@ $PAGE->requires->js_call_amd('local_pdfquiz/personalpdf', 'init', [[
     'viewBaseUrl' => (new moodle_url('/local/pdfquiz/view.php'))->out(false),
     'sesskey' => sesskey(),
     'maxFileBytes' => min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes)),
+    'maxFiles' => pdf_source::max_upload_files(),
     'maxPages' => pdf_client::max_pages(),
     'defaultModel' => pdf_client::default_model(),
     'hasSystemKey' => pdf_client::has_system_key(),

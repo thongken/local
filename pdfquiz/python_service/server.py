@@ -17,12 +17,16 @@ import re
 import sys
 import tempfile
 import time
+from bisect import bisect_left
+from itertools import zip_longest
 from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
+import pymupdf as fitz
+from starlette.datastructures import UploadFile as MultipartFile
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -179,6 +183,19 @@ def _clean_lecture_text(value: object) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def _balanced_text(segments: list[dict], limit: int = 12000) -> str:
+    """Keep material from later pages when the combined input exceeds the prompt budget."""
+    stride = max(1, math.ceil(len(segments) / (limit // 3)))
+    texts = [segment["text"] for segment in segments[::stride]]
+    remaining = limit - 2 * (len(texts) - 1)
+    excerpts = []
+    for index, text in enumerate(texts):
+        excerpt = text[:remaining // (len(texts) - index)]
+        excerpts.append(excerpt)
+        remaining -= len(excerpt)
+    return "\n\n".join(excerpts)
+
+
 @app.get("/health")
 def health() -> dict:
     return {
@@ -193,7 +210,10 @@ def health() -> dict:
 
 @app.post("/api/v1/process-pdf")
 async def process_pdf_endpoint(
+    request: Request,
     file: UploadFile = File(...),
+    file_count: int = Form(1, ge=1),
+    max_bytes: int = Form(50 * 1024 * 1024, ge=5),
     num_questions: int = Form(5),
     model: str = Form(""),
     api_key: str = Form(""),
@@ -216,20 +236,24 @@ async def process_pdf_endpoint(
         )
 
     effective_model = (model or "").strip() or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)
-    filename = file.filename or "document.pdf"
-    if not filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only .pdf files are supported.")
-
-    raw_bytes = await file.read()
-    if len(raw_bytes) < 5 or b"%PDF-" not in raw_bytes[:1024]:
-        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF.")
+    files = [file]
+    if file_count > 1:
+        form = await request.form()
+        if file_count > len(form):
+            raise HTTPException(status_code=400, detail="Some PDF files are missing from the request.")
+        for index in range(1, file_count):
+            extra = form.get(f"file_{index}")
+            if not isinstance(extra, MultipartFile):
+                raise HTTPException(status_code=400, detail=f"PDF file {index + 1} is missing from the request.")
+            files.append(extra)
 
     start_time = time.time()
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-            tmp.write(raw_bytes)
             tmp_path = Path(tmp.name)
+        source_ends = await _write_pdf_input(files, tmp_path, max_bytes)
+        batch = len(files) > 1
 
         metadata = get_pdf_metadata(tmp_path)
         total_doc_pages = int(metadata.get("total_pages", 0))
@@ -263,29 +287,34 @@ async def process_pdf_endpoint(
         # A lecture must cover the whole slide deck. The old cap of 8 visual
         # pages was acceptable for quiz mode, but silently dropped later slides
         # from a 24-page lecture.
-        max_vision_pages = total_doc_pages if output_type == "lecture" else 8
-        vision_count = 0
         if enable_vision:
-            for cp in classified_pages:
-                if cp.page_type in (PageType.VISUAL_HEAVY, PageType.MIXED) and vision_count < max_vision_pages:
-                    image_to_process = cp.page_image or (cp.images[0] if cp.images else None)
-                    if image_to_process:
-                        cv_result = preprocess_for_vision(image_to_process)
-                        vision_analysis = analyze_visual_page(
-                            cv_result["processed_image"],
-                            text=cp.text,
-                            model=effective_model,
-                            api_key=effective_key,
-                        )
-                        vision_results.append({
-                            "page_number": cp.page_number,
-                            "analysis": vision_analysis,
-                            "blur_score": cv_result["blur_score"],
-                        })
-                        vision_count += 1
+            visual_pages = [cp for cp in classified_pages
+                            if cp.page_type in (PageType.VISUAL_HEAVY, PageType.MIXED) and (cp.page_image or cp.images)]
+            if output_type != "lecture":
+                by_source = {}
+                for cp in visual_pages:
+                    by_source.setdefault(bisect_left(source_ends, cp.page_number), []).append(cp)
+                # Give each PDF a turn before using the rest of the quiz vision budget.
+                visual_pages = [cp for column in zip_longest(*by_source.values()) for cp in column if cp is not None]
+                visual_pages = visual_pages[:max(8, len(by_source))]
+            for cp in visual_pages:
+                image_to_process = cp.page_image or cp.images[0]
+                cv_result = preprocess_for_vision(image_to_process)
+                vision_analysis = analyze_visual_page(
+                    cv_result["processed_image"],
+                    text=cp.text,
+                    model=effective_model,
+                    api_key=effective_key,
+                )
+                vision_results.append({
+                    "page_number": cp.page_number,
+                    "analysis": vision_analysis,
+                    "blur_score": cv_result["blur_score"],
+                })
 
         # Step 4: LangChain chunking with source page tracking.
-        text_chunks = chunk_pages_text(classified_pages)
+        by_page = output_type == "lecture" or batch
+        text_chunks = [] if by_page else chunk_pages_text(classified_pages)
 
         # Combine text chunks + vision page descriptions into unified segments with page bounds.
         segment_inputs: list[dict] = []
@@ -312,11 +341,10 @@ async def process_pdf_endpoint(
                     "page_end": vr["page_number"],
                 })
 
-        if output_type == "lecture":
-            # Build lecture material page-by-page, then group consecutive pages.
-            # This prevents visual slides after the first text pages from being
-            # lost before Gemini receives them.
-            lecture_pages: list[dict] = []
+        if by_page:
+            # Include readable text on every page, including PDF pages with both text and images.
+            ordered_pages: list[dict] = []
+            readable_sources = set()
             for cp in classified_pages:
                 page_number = int(cp.page_number)
                 parts = []
@@ -324,18 +352,30 @@ async def process_pdf_endpoint(
                     parts.append(cp.text.strip())
                 if page_number in vision_by_page:
                     parts.append(vision_by_page[page_number])
+                if parts:
+                    readable_sources.add(bisect_left(source_ends, page_number))
                 if not parts:
+                    if output_type != "lecture":
+                        continue
                     parts.append(
                         f"Trang {page_number} có nội dung hình ảnh nhưng không trích xuất được văn bản. "
                         "Không được tự đoán nội dung không nhìn thấy."
                     )
-                lecture_pages.append({
+                ordered_pages.append({
                     "text": "\n\n".join(parts),
                     "page_start": page_number,
                     "page_end": page_number,
                 })
-            if lecture_pages:
-                segment_inputs = lecture_pages
+            if batch:
+                first_source = bisect_left(source_ends, start_p)
+                last_source = bisect_left(source_ends, end_p)
+                missing = [str(index + 1) for index in range(first_source, last_source + 1) if index not in readable_sources]
+                if missing:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="No readable text or visual content in selected pages of PDF file(s): " + ", ".join(missing),
+                    )
+            segment_inputs = ordered_pages
 
         # Fallback: if pages were MIXED/VISUAL without vision enabled, still use extracted text.
         if not segment_inputs:
@@ -364,7 +404,7 @@ async def process_pdf_endpoint(
         for i in range(0, len(segment_inputs), bucket_size):
             grp = segment_inputs[i : i + bucket_size]
             grouped_segments.append({
-                "text": "\n\n".join(g["text"] for g in grp),
+                "text": _balanced_text(grp) if batch else "\n\n".join(g["text"] for g in grp),
                 "page_start": min(g["page_start"] for g in grp),
                 "page_end": max(g["page_end"] for g in grp),
             })
@@ -372,7 +412,11 @@ async def process_pdf_endpoint(
         # Step 5: Generate global summary.
         raw_summary = ({"short_summary": "", "summary_points": []}
                        if output_type == "lecture"
-                       else generate_summary(extracted_text, model=effective_model, api_key=effective_key))
+                       else generate_summary(
+                           _balanced_text(segment_inputs) if batch else extracted_text,
+                           model=effective_model,
+                           api_key=effective_key,
+                       ))
         if isinstance(raw_summary, dict) and raw_summary.get("error"):
             raise HTTPException(status_code=502, detail=f"AI Summary failed: {raw_summary['error']}")
 
@@ -472,7 +516,8 @@ async def process_pdf_endpoint(
 
         elapsed = round(time.time() - start_time, 2)
         return {
-            "file_name": filename,
+            "file_name": files[0].filename or "document.pdf",
+            "source_count": len(files),
             "page_count": len(pages_data),
             "total_pdf_pages": total_doc_pages,
             "routing_summary": routing_summary,
@@ -502,6 +547,38 @@ async def process_pdf_endpoint(
                 tmp_path.unlink()
             except OSError:
                 pass
+
+
+async def _write_pdf_input(files: list[MultipartFile], path: Path, max_bytes: int) -> list[int]:
+    """Validate each source and concatenate its pages in multipart order."""
+    remaining = max_bytes
+    total_pages = 0
+    source_ends = []
+    with fitz.open() as merged:
+        for index, upload in enumerate(files, start=1):
+            if not (upload.filename or "document.pdf").lower().endswith(".pdf"):
+                raise HTTPException(status_code=400, detail=f"File {index} must have a .pdf extension.")
+            data = await upload.read(remaining + 1)
+            if len(data) > remaining:
+                raise HTTPException(status_code=413, detail="Combined PDF files exceed the upload size limit.")
+            remaining -= len(data)
+            if len(data) < 5 or b"%PDF-" not in data[:1024]:
+                raise HTTPException(status_code=400, detail=f"File {index} is not a valid PDF.")
+            try:
+                with fitz.open(stream=data, filetype="pdf") as document:
+                    if document.needs_pass or not document.page_count:
+                        raise HTTPException(status_code=422, detail=f"File {index} contains no readable PDF pages.")
+                    total_pages += document.page_count
+                    source_ends.append(total_pages)
+                    if len(files) > 1:
+                        merged.insert_pdf(document)
+            except fitz.FileDataError as error:
+                raise HTTPException(status_code=400, detail=f"File {index} is not a readable PDF.") from error
+        if len(files) == 1:
+            path.write_bytes(data)
+        else:
+            merged.save(str(path))
+    return source_ends
 
 
 class RefineRequest(BaseModel):

@@ -4,7 +4,7 @@ export const S = {
   apiKeyPlaceholder: 'Dán API key Gemini (AIza...)',
   apiKeyHelp: 'Khóa chỉ lưu trên trình duyệt của bạn, không gửi lên máy chủ Moodle.',
   rememberKey: 'Ghi nhớ khóa trên máy này',
-  chooseFile: 'Chọn file audio',
+  chooseFile: 'Chọn một hoặc nhiều tệp audio',
   noFileChosen: 'Chưa chọn file',
   startRecord: 'Bắt đầu ghi âm',
   stopRecord: 'Dừng ghi âm',

@@ -1,7 +1,7 @@
 import { el, mount, clear } from './dom.js';
 import { S } from './strings.js';
 import { KeyStore } from './keystore.js';
-import { decodeFile, startMic, UserError } from './audio.js';
+import { decodeAudioBatch, MAX_FILE_BYTES, startMic, UserError, validateAudioBatch } from './audio.js';
 import { Pipeline } from './pipeline.js';
 import { fullTranscript, groupParts } from './segmenter.js';
 import { generateQuiz, GeminiError } from './gemini.js';
@@ -30,7 +30,7 @@ class App {
     this.keystore = new KeyStore();
     this.wantWebgpu = typeof navigator !== 'undefined' && !!navigator.gpu;
     this.geminiModel = DEFAULT_GEMINI_MODEL;
-    this.state = { parts: [], content: null, usage: null, durationSec: 0, file: null, micStop: null };
+    this.state = { parts: [], content: null, usage: null, durationSec: 0, micStop: null };
     this.render();
   }
 
@@ -78,10 +78,15 @@ class App {
   }
 
   renderFileSource() {
+    const selected = el('ol', {class: 'small mt-2 mb-0', 'aria-live': 'polite'});
     this.fileInput = el('input', { type: 'file', accept: 'audio/*', class: 'form-control',
-      id: 'ml-file', onchange: (e) => { this.state.file = e.target.files[0] || null; } });
+      id: 'ml-file', multiple: '', onchange: event => {
+        mount(selected, Array.from(event.target.files, file => el('li', {}, file.name)));
+      } });
     return el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [
       el('label', { class: 'form-label fw-bold', for: 'ml-file' }, S.chooseFile), this.fileInput,
+      el('p', {class: 'form-text mb-0'}, `Các tệp được xử lý theo thứ tự trong danh sách. Tổng dung lượng tối đa ${MAX_FILE_BYTES / 1048576} MB và thời lượng tối đa ${Math.floor(this.maxSeconds / 60)} phút.`),
+      selected,
     ]));
   }
 
@@ -133,10 +138,10 @@ class App {
     this.showError(null);
     const apiKey = this.apiKeyInput.value.trim();
     const title = this.titleInput.value.trim();
-    const file = this.state.file;
+    const files = this.kind === 'audio' ? Array.from(this.fileInput.files) : [];
     this.geminiModel = this.modelSelect.value;
     if (!apiKey) return this.showError(S.errNoKey);
-    if (this.kind === 'audio' && !file) return this.showError(S.errNoFile);
+    if (this.kind === 'audio' && !files.length) return this.showError(S.errNoFile);
     if (this.kind === 'record' && !this.state.sampleCount) return this.showError(S.errNoRecording);
     if (!title) return this.showError(S.errNoTitle);
     this.keystore.set(apiKey, this.rememberBox.checked);
@@ -144,6 +149,7 @@ class App {
     this.processBtn.disabled = true;
     try {
       this.stopRecording();
+      if (this.kind === 'audio') validateAudioBatch(files);
       const likelyModel = this.wantWebgpu ? STT_MODELS.webgpu : STT_MODELS.wasm;
       if (!await confirmDownload(likelyModel)) return this.showError(S.consentDeclined);
 
@@ -151,18 +157,23 @@ class App {
       const signal = this.controller.signal;
       this.cancelBtn.classList.remove('d-none');
       clear(this.resultHost);
-      let samples, durationSec;
+      let source;
       if (this.kind === 'audio') {
-        this.progress.setStep(S.stepDecode);
-        samples = await decodeFile(file, this.maxSeconds);
-        durationSec = Math.round(samples.length / SAMPLE_RATE);
+        source = await decodeAudioBatch(files, {
+          maxSeconds: this.maxSeconds, signal,
+          onFile: (index, total, name) => this.progress.setStep(`${S.stepDecode} ${index}/${total} · ${name}`),
+        });
       } else {
-        samples = new Float32Array(this.state.sampleCount);
-        let o = 0; for (const s of this.state.samples) { samples.set(s, o); o += s.length; }
-        durationSec = Math.round(samples.length / SAMPLE_RATE);
+        const samples = new Float32Array(this.state.sampleCount);
+        let offset = 0;
+        for (const chunk of this.state.samples) {
+          samples.set(chunk, offset);
+          offset += chunk.length;
+        }
+        source = {chunks: [samples], sampleCount: samples.length};
       }
       signal.throwIfAborted();
-      this.state.durationSec = durationSec;
+      this.state.durationSec = Math.max(1, Math.round(source.sampleCount / SAMPLE_RATE));
       this.state.title = title;
 
       this.progress.setStep(S.stepDownload);
@@ -182,10 +193,12 @@ class App {
       this.transcribeLabel = S.stepTranscribe + (device === 'wasm' ? S.cpuNote : S.gpuNote);
       this.progress.setStep(this.transcribeLabel, 0);
       const step = SAMPLE_RATE * 4;
-      for (let i = 0; i < samples.length; i += step) {
-        signal.throwIfAborted();
-        pipeline.feed(samples.subarray(i, i + step));
-        await new Promise((r) => setTimeout(r, 0));
+      for (const samples of source.chunks) {
+        for (let i = 0; i < samples.length; i += step) {
+          signal.throwIfAborted();
+          pipeline.feed(samples.subarray(i, i + step));
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
       const items = await pipeline.finish();
       signal.throwIfAborted();

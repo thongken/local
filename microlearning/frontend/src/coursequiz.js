@@ -1,6 +1,6 @@
 import { el, mount, clear } from './dom.js';
 import { KeyStore } from './keystore.js';
-import { decodeFile, startMic, validateAudioFile, wavBlob } from './audio.js';
+import { decodeAudioBatch, startMic, validateAudioBatch, validateAudioFile, wavBlob } from './audio.js';
 import { Pipeline } from './pipeline.js';
 import { fullTranscript, groupParts } from './segmenter.js';
 import { planQuizParts } from './quizplan.js';
@@ -75,14 +75,16 @@ class CourseQuiz {
 
   audioCard() {
     this.source = el('select', {id: 'ml-quiz-source', class: 'form-select'}, [
-      el('option', {value: ''}, 'Tải một tệp audio mới'),
+      el('option', {value: ''}, 'Tải tệp audio mới'),
       ...(this.opts.sources || []).map(item => el('option', {value: item.id}, item.label)),
     ]);
-    this.file = el('input', {id: 'ml-quiz-file', type: 'file', class: 'form-control', accept: '.mp3,.wav,.m4a,.ogg'});
+    this.file = el('input', {id: 'ml-quiz-file', type: 'file', class: 'form-control', accept: '.mp3,.wav,.m4a,.ogg', multiple: ''});
+    const selected = el('ol', {class: 'small mt-2 mb-1', 'aria-live': 'polite'});
     this.clearFile = button('Xóa file đã chọn', () => {
-      this.file.value = ''; this.requestSignature = null; this.showError('');
+      this.file.value = '';
+      this.file.dispatchEvent(new Event('change'));
     }, 'outline-secondary');
-    const fileField = field('File audio', el('div', {class: 'd-flex gap-2 flex-wrap'}, [this.file, this.clearFile]));
+    const fileField = el('div', {class: 'mb-3'}, [field(S.chooseFile, this.file), selected, this.clearFile]);
     this.source.addEventListener('change', () => {
       this.requestSignature = null;
       fileField.classList.toggle('d-none', !!this.source.value);
@@ -90,17 +92,18 @@ class CourseQuiz {
     this.file.addEventListener('change', () => {
       this.requestSignature = null;
       this.showError('');
-      const file = this.file.files[0];
-      if (!file) return;
+      const files = Array.from(this.file.files);
+      mount(selected, files.map(file => el('li', {}, file.name)));
+      if (!files.length) return;
       try {
-        validateAudioFile(file, this.opts.maxFileBytes);
+        this.validateUploads(files);
         if (!this.title.value.trim()) {
-          this.title.value = (this.isLecture ? 'Bài giảng — ' : 'Trắc nghiệm — ') + file.name.replace(/\.[^.]+$/, '');
+          this.title.value = (this.isLecture ? 'Bài giảng — ' : 'Trắc nghiệm — ') + files[0].name.replace(/\.[^.]+$/, '');
         }
       } catch (error) { this.showError(error.message); }
     });
     return card('1. Chọn nguồn tài liệu', [field(this.isLecture ? 'Nguồn audio' : 'Nguồn tạo câu hỏi', this.source), fileField,
-      el('p', {class: 'form-text'}, `Hỗ trợ MP3, WAV, M4A, OGG; tối đa ${Math.floor(this.opts.maxFileBytes / 1024 / 1024)} MB và 30 phút. PDF/MP4 chưa được hỗ trợ.`),
+      el('p', {class: 'form-text'}, `Các tệp MP3, WAV, M4A, OGG được xử lý theo thứ tự trong danh sách. Tối đa ${this.opts.maxFiles} tệp, tổng ${Math.floor(this.opts.maxFileBytes / 1024 / 1024)} MB và ${Math.floor(this.opts.maxSeconds / 60)} phút.`),
       el('p', {class: 'form-text'}, 'Có thể chọn bất kỳ audio hợp lệ trong các tài nguyên File của khóa học, kể cả tệp đính kèm không phải file chính.'),
     ]);
   }
@@ -243,12 +246,16 @@ class CourseQuiz {
     this.cancel.classList.toggle('d-none', !value);
   }
 
-  async sourceFile(signal) {
+  validateUploads(files) {
+    validateAudioBatch(files, this.opts.maxFileBytes, this.opts.maxFiles);
+    files.forEach(file => validateAudioFile(file, this.opts.maxFileBytes));
+  }
+
+  async sourceFiles(signal) {
     if (!this.source?.value) {
-      const file = this.file.files[0];
-      if (!file) throw new Error('Hãy chọn một file audio.');
-      validateAudioFile(file, this.opts.maxFileBytes);
-      return file;
+      const files = Array.from(this.file.files);
+      this.validateUploads(files);
+      return files;
     }
     const item = this.opts.sources.find(item => String(item.id) === this.source.value);
     const url = new URL(this.opts.sourceUrl);
@@ -261,11 +268,12 @@ class CourseQuiz {
     }
     const file = new File([await response.blob()], item.filename, {type: item.mimetype, lastModified: 0});
     validateAudioFile(file, this.opts.maxFileBytes);
-    return file;
+    return [file];
   }
 
-  async prepare(file, duration, title, count, signal) {
-    const signature = JSON.stringify([this.source?.value || '', file.name, file.size, file.lastModified, duration, title, count]);
+  async prepare(files, duration, title, count, signal) {
+    const fileSignatures = files.map(file => [file.name, file.size, file.lastModified]);
+    const signature = JSON.stringify([this.source?.value || '', fileSignatures, duration, title, count]);
     if (this.requestSignature !== signature) {
       this.requestSignature = signature;
       this.requestKey = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -274,7 +282,11 @@ class CourseQuiz {
     Object.entries({courseid: this.opts.courseid, section: this.opts.section, beforemod: this.opts.beforemod,
       kind: this.opts.kind, title, questioncount: count, durationsec: duration, requestkey: this.requestKey,
       sourcefileid: this.source?.value || 0, sesskey: this.opts.sesskey}).forEach(([key, value]) => data.append(key, value));
-    if (!this.source?.value) data.append('source', file);
+    if (!this.source?.value) {
+      data.append('filecount', files.length);
+      const field = files.length === 1 ? 'source' : 'source[]';
+      files.forEach(file => data.append(field, file));
+    }
     this.progress.setStep('Đang kiểm tra nguồn audio với Moodle');
     const response = await fetch(this.opts.prepareUrl, {method: 'POST', body: data, credentials: 'same-origin', signal});
     let result;
@@ -304,22 +316,15 @@ class CourseQuiz {
     this.controller = new AbortController();
     const signal = this.controller.signal;
     try {
-      let samples, file, duration, durationExact;
+      let files = [];
+      let durationExact;
       if (this.opts.kind === 'audio') {
-        file = await this.sourceFile(signal);
-        this.progress.setStep('Đang giải mã audio');
-        samples = await decodeFile(file, this.opts.maxSeconds);
-        durationExact = samples.length / SAMPLE_RATE;
-        duration = Math.max(1, Math.ceil(durationExact));
-      } else {
-        if (!this.sampleCount) throw new Error('Hãy ghi âm nội dung trước khi tạo trắc nghiệm.');
-        durationExact = this.sampleCount / SAMPLE_RATE;
-        duration = Math.max(1, Math.ceil(durationExact));
-        samples = null;
-      }
-      signal.throwIfAborted();
-      if (this.opts.kind === 'audio' && samples.length > this.opts.maxSeconds * SAMPLE_RATE) throw new Error('Audio vượt giới hạn 30 phút.');
-      if (this.opts.kind === 'audio') {
+        files = await this.sourceFiles(signal);
+        const source = await decodeAudioBatch(files, {
+          maxSeconds: this.opts.maxSeconds, maxBytes: this.opts.maxFileBytes, signal,
+          onFile: (index, total, name) => this.progress.setStep(`Đang đọc audio ${index}/${total} · ${name}`),
+        });
+        durationExact = source.sampleCount / SAMPLE_RATE;
         if (!await confirmDownload(MODEL)) throw new Error(S.consentDeclined);
         this.pipeline = new Pipeline({
           createWorker: name => new Worker(this.opts.distUrl + name + '.worker.js?v=' + this.opts.rev, {type: 'module'}),
@@ -335,12 +340,20 @@ class CourseQuiz {
           return info;
         });
         await this.pipelineReady;
-        for (let offset = 0; offset < samples.length; offset += SAMPLE_RATE * 4) {
-          signal.throwIfAborted();
-          this.pipeline.feed(samples.subarray(offset, offset + SAMPLE_RATE * 4));
+        const step = SAMPLE_RATE * 4;
+        for (const samples of source.chunks) {
+          for (let offset = 0; offset < samples.length; offset += step) {
+            signal.throwIfAborted();
+            this.pipeline.feed(samples.subarray(offset, offset + step));
+          }
         }
         this.pipelineFinish = this.pipeline.finish();
+      } else {
+        if (!this.sampleCount) throw new Error('Hãy ghi âm nội dung trước khi tạo trắc nghiệm.');
+        durationExact = this.sampleCount / SAMPLE_RATE;
       }
+      const duration = Math.max(1, Math.ceil(durationExact));
+      signal.throwIfAborted();
       if (!this.pipelineFinish) throw new Error('Không tìm thấy pipeline phiên âm của bản ghi. Hãy ghi âm lại.');
       const abort = () => this.pipeline?.cancel();
       signal.addEventListener('abort', abort, {once: true});
@@ -354,7 +367,7 @@ class CourseQuiz {
       this.parts = planQuizParts(groupParts(items), count);
       this.transcript = fullTranscript(items);
       this.questionCount = count;
-      this.pendingQuiz = {file, duration, title, count};
+      this.pendingQuiz = {files, duration, title, count};
       this.progress.setStep(this.isLecture ? 'Đang soạn bài giảng bằng Gemini' : S.stepGemini);
       const geminiStartedAt = performance.now();
       const generate = this.isLecture ? generateLecture : generateQuiz;
@@ -544,14 +557,15 @@ class CourseQuiz {
     try {
       if (!this.requestid) {
         const {duration, title, count} = this.pendingQuiz;
-        let {file} = this.pendingQuiz;
-        if (!file) {
+        let {files} = this.pendingQuiz;
+        if (!files.length) {
           const samples = new Float32Array(this.sampleCount);
           let offset = 0; this.samples.forEach(part => { samples.set(part, offset); offset += part.length; });
-          file = new File([wavBlob(samples)], 'recording.wav', {type: 'audio/wav', lastModified: 0});
+          const file = new File([wavBlob(samples)], 'recording.wav', {type: 'audio/wav', lastModified: 0});
           validateAudioFile(file, this.opts.maxFileBytes);
+          files = [file];
         }
-        const prepared = await this.prepare(file, duration, title, count, new AbortController().signal);
+        const prepared = await this.prepare(files, duration, title, count, new AbortController().signal);
         if (prepared.quiz) { this.showCreated(prepared.quiz); return; }
         this.requestid = prepared.requestid;
       }

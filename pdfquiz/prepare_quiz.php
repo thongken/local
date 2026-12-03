@@ -33,19 +33,23 @@ $course = $outputtype === 'lecture' ? quiz_access::lecture_course($courseid) : q
 quiz_access::destination($course, $section, $beforemod);
 quiz_request::validate_settings($title, $count, $key);
 
+$maxbytes = min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes, $course->maxbytes));
+$stored = $fileid > 0 ? pdf_source::course_file($courseid, $fileid) : null;
+$files = pdf_source::prepare_files($_FILES['source'] ?? null, $stored, $maxbytes, optional_param('filecount', 0, PARAM_INT));
+$hash = $stored ? $stored->get_contenthash() : pdf_source::upload_hash($files);
+
 $lock = \core\lock\lock_config::get_lock_factory('local_pdfquiz')->get_lock('prepare_' . $key, 30);
 if (!$lock) {
     throw new moodle_exception('quizbusy', 'local_pdfquiz');
 }
 
-$tempfile = null;
 try {
     $existing = $DB->get_record(quiz_request::TABLE, ['requestkey' => $key]);
     if ($existing) {
         if ((int)$existing->userid !== (int)$USER->id || (int)$existing->courseid !== $courseid ||
                 (int)$existing->sectionnum !== $section || (int)$existing->beforemod !== $beforemod ||
                 $existing->title !== $title || (int)$existing->questioncount !== $count ||
-                (int)$existing->sourcefileid !== $fileid) {
+                (int)$existing->sourcefileid !== $fileid || $existing->sourcehash !== $hash) {
             throw new invalid_parameter_exception('This request belongs to another source or destination.');
         }
         if ($existing->cmid) {
@@ -58,34 +62,6 @@ try {
             echo json_encode($result, JSON_UNESCAPED_UNICODE);
             exit;
         }
-    }
-
-    // Resolve and validate the PDF file (either existing course resource or uploaded temp file).
-    if ($fileid > 0) {
-        $stored = pdf_source::course_file($courseid, $fileid);
-        $hash = $stored->get_contenthash();
-        $filename = $stored->get_filename();
-        $tempdir = make_temp_directory('local_pdfquiz');
-        $tempfile = tempnam($tempdir, 'pdf_');
-        if ($tempfile === false || !$stored->copy_content_to($tempfile)) {
-            throw new moodle_exception('invalidsource', 'local_pdfquiz');
-        }
-        $filepath = $tempfile;
-    } else {
-        $upload = $_FILES['source'] ?? null;
-        if (!$upload || $upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'])) {
-            throw new moodle_exception('pdfuploadfailed', 'local_pdfquiz');
-        }
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($upload['tmp_name']);
-        $size = (int)filesize($upload['tmp_name']);
-        pdf_source::validate($upload['name'], $mime ?: '', $size, $upload['tmp_name']);
-        $maxbytes = min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes, $course->maxbytes));
-        if ($size > $maxbytes) {
-            throw new moodle_exception('pdfsize', 'local_pdfquiz', '', (int)ceil($maxbytes / 1048576));
-        }
-        $hash = sha1_file($upload['tmp_name']);
-        $filename = $upload['name'];
-        $filepath = $upload['tmp_name'];
     }
 
     if (!$existing) {
@@ -114,7 +90,7 @@ try {
     $lock = null;
 
     // Call Process-PDF Python service.
-    $ai = pdf_client::process_pdf($filepath, $filename, $count, [
+    $ai = pdf_client::process_pdfs($files, $count, [
         'api_key' => $apikey,
         'model' => $model,
         'page_from' => $pagefrom,
@@ -140,9 +116,6 @@ try {
     header('Cache-Control: no-store');
     echo json_encode($result, JSON_UNESCAPED_UNICODE);
 } finally {
-    if ($tempfile && file_exists($tempfile)) {
-        @unlink($tempfile);
-    }
     if ($lock) {
         $lock->release();
     }
