@@ -1,81 +1,99 @@
 # Microlearning và PDF Quiz AI cho Moodle 5.3
 
-Hướng dẫn này cài hai plugin trên Windows bằng Laragon. Sau khi cài, sinh viên có một mục **AI hỗ trợ học tập** để tạo quiz từ audio, ghi âm hoặc PDF. Giảng viên có thể tạo bài Trắc nghiệm trong khóa học và tạo lời giảng bằng giọng AI.
+Repo này chứa hai plugin Moodle `local_microlearning` và `local_pdfquiz`. Giảng viên có thể tạo trắc nghiệm và bài giảng từ PDF, Audio hoặc Ghi âm, duyệt bản nháp trước khi đưa nội dung vào khóa học và tạo WAV thuyết minh bằng giọng AI. Sinh viên có hai mục **Hỗ trợ quiz** và **Hỗ trợ bài giảng** để tự học và mở lại nội dung đã lưu.
 
-## 1. Giải nén Moodle
+Hướng dẫn dưới đây dùng **Windows, Laragon và PowerShell**. Lệnh clone lấy nhánh mặc định `main` của [thongken/local](https://github.com/thongken/local) để cài trên Moodle 5.3, build `20261005`.
 
-1. Tải gói ZIP Moodle 5.3, build `20261005`, rồi chọn **Extract All** để giải nén. Bộ file Activity Chooser trong repo đi cùng bản Moodle này. [Tải Moodle 5.3 ZIP](https://download.moodle.org/download.php/stable503/moodle-5.3.zip)
-2. Chọn vị trí giải nén tùy ý. Thư mục gốc Moodle là thư mục có `public\index.php` và `admin\cli`. Hướng dẫn dùng `D:\Moodle Lab\moodle` làm ví dụ. Thay đường dẫn này bằng vị trí bạn đã chọn trong các lệnh và cấu hình bên dưới.
-3. Cài Laragon vào `C:\laragon` nếu máy chưa có. Giữ thư mục web mặc định của Laragon là `C:\laragon\www`. Bước 4 sẽ cấu hình riêng địa chỉ `moodle.test` cho bản Moodle vừa giải nén. [Tải Laragon](https://laragon.org/download)
-4. Cài Git for Windows để dùng lệnh `git clone`. Các lệnh bên dưới dùng **PowerShell**. [Tải Git for Windows](https://git-scm.com/download/win)
+## 1. Chuẩn bị Moodle và Laragon
 
-## 2. Thay thư mục local bằng repo này
+1. Tải [Moodle 5.3 ZIP](https://download.moodle.org/download.php/stable503/moodle-5.3.zip) và dùng **Extract All** để giải nén vào vị trí bạn chọn. Thư mục gốc Moodle có `public\index.php`, `public\version.php` và `admin\cli`. Xem `public\version.php` để xác nhận build trước khi áp dụng bộ vá Activity Chooser.
+2. Cài [Laragon](https://laragon.org/download) và [Git for Windows](https://git-scm.com/download/win). Cấu hình VirtualHost riêng ở bước 4 cho phép Moodle nằm ở vị trí đã giải nén.
+3. Trong Laragon, chọn **Apache**, **PHP 8.3 x64** và **MySQL 8.4**. Từ menu PHP, mở `php.ini`, đặt `max_input_vars = 5000` hoặc cao hơn. Bật các extension Moodle yêu cầu, chẳng hạn `mysqli`, `intl`, `curl`, `sodium`, `gd`, `zip` và `mbstring`. [Yêu cầu Moodle 5.3](https://moodledev.io/general/releases/5.3)
+4. Cài [Python 3.13 x64](https://www.python.org/downloads/windows/) và thêm Python vào `PATH` nếu cần thử PDF hoặc tạo WAV. Mở PowerShell mới và chạy `python --version` để kiểm tra.
 
-1. Mở thư mục `public` của bản Moodle vừa giải nén trong File Explorer.
-2. Xóa thư mục `local` **của bản Moodle vừa giải nén**. Thư mục gốc trong ZIP trên có hai file `readme.txt` và `upgrade.txt`. Nếu đang tích hợp vào một Moodle đã có plugin riêng trong `public\local`, giữ thư mục đó và đưa hai thư mục plugin từ một bản clone riêng vào.
-3. Mở PowerShell rồi chạy các lệnh sau để clone repo vào đúng vị trí.
+## 2. Clone hai plugin
+
+### Moodle mới giải nén
+
+1. Trong File Explorer, mở thư mục `public` bên trong thư mục Moodle vừa giải nén.
+2. Xóa thư mục `local` gốc của gói ZIP nếu trong đó chỉ có `readme.txt` và `upgrade.txt`.
+3. Ngay tại thư mục `public`, gõ `powershell` vào thanh địa chỉ và nhấn **Enter**. Chạy lệnh sau.
+
+   ~~~powershell
+   git clone https://github.com/thongken/local.git
+   ~~~
+
+Git tự tạo `public\local` theo tên repo. Sau khi clone, mở `local` để kiểm tra có hai thư mục `microlearning` và `pdfquiz`. Repo có sẵn JavaScript đã build để dùng sau khi cài plugin.
+
+### Moodle đã có plugin trong public/local
+
+Giữ thư mục `public\local` hiện có. Clone repo vào một thư mục riêng ngoài `public`, rồi chép hai thư mục `microlearning` và `pdfquiz` vào `public\local`. Nếu cập nhật một site đã cài hai plugin, sao lưu database, `moodledata` và mã nguồn site trước. Nếu `public\local` đã là bản clone trên nhánh `main` của repo này, cập nhật ngay trên `main`.
+
+## 3. Áp dụng bộ vá Activity Chooser
+
+### Đặt biến đường dẫn
+
+Mở PowerShell tại thư mục gốc Moodle, nơi có `public` và `admin\cli`. Nếu đang ở `public` sau khi clone, gõ `cd ..` để về thư mục gốc. Chạy khối sau để đặt đường dẫn cho bộ vá và dịch vụ Python.
 
 ~~~powershell
-Set-Location -LiteralPath 'D:\Moodle Lab\moodle\public'
-git clone https://github.com/thongken/local.git local
-Get-Item -LiteralPath '.\local\microlearning\version.php', '.\local\pdfquiz\version.php'
+$moodleRoot = (Get-Location).Path
+$moodlePublic = Join-Path $moodleRoot 'public'
+$pluginRoot = Join-Path $moodlePublic 'local'
+$moodleData = Join-Path (Split-Path -Parent $moodleRoot) 'moodledata'
+
+if (!(Test-Path -LiteralPath (Join-Path $moodlePublic 'version.php') -PathType Leaf) -or
+    !(Test-Path -LiteralPath (Join-Path $moodleRoot 'admin\cli') -PathType Container)) {
+    throw 'Hãy mở PowerShell tại thư mục gốc Moodle, nơi có public và admin\cli.'
+}
 ~~~
 
-Sau khi clone, hai đường dẫn phải là `moodle\public\local\microlearning` và `moodle\public\local\pdfquiz`. Repo đã kèm các file JavaScript đã build để dùng ngay khi Moodle cài xong.
+Mặc định `$moodleData` là thư mục `moodledata` ngang cấp với thư mục Moodle. Nếu site của bạn dùng một thư mục khác, đặt `$moodleData` theo giá trị `$CFG->dataroot` lúc cấu hình hoặc trong `config.php`. Giữ dữ liệu và môi trường Python bên ngoài thư mục web `public`. [Hướng dẫn thư mục dữ liệu](https://docs.moodle.org/503/en/Installing_Moodle)
 
-## 3. Di chuyển ba file Activity Chooser
+### Sao chép bộ vá
 
-Thực hiện bước này trên bản clone đang cài. Lệnh tương đương **Ctrl+X → Ctrl+V** và ghi đè đúng ba file của Moodle. Bộ file lấy từ `microlearning\moodle-core` để hộp **Trắc nghiệm → Thêm** mở đủ lựa chọn thông thường, audio, ghi âm và PDF.
+Sao chép ba file từ `microlearning\moodle-core\public` sang đúng vị trí dưới `moodle\public`. Bộ này mở hộp chọn nguồn khi giảng viên thêm **Trắc nghiệm** hoặc **Bài học**. Nếu site đã tùy chỉnh Activity Chooser, sao lưu ba file đích trước khi ghi đè.
 
 ~~~powershell
-$moodlePublic = 'D:\Moodle Lab\moodle\public'
-$patchRoot = Join-Path $moodlePublic 'local\microlearning\moodle-core\public'
+$patchRoot = Join-Path $pluginRoot 'microlearning\moodle-core\public'
 $coreFiles = @(
-    'course\format\amd\src\local\activitychooser\dialogue.js',
-    'course\format\amd\build\local\activitychooser\dialogue.min.js',
+    'course\format\amd\src\local\activitychooser\dialogue.js'
+    'course\format\amd\build\local\activitychooser\dialogue.min.js'
     'course\format\amd\build\local\activitychooser\dialogue.min.js.map'
 )
 
 foreach ($file in $coreFiles) {
-    $source = Join-Path $patchRoot $file
-    $destination = Join-Path $moodlePublic $file
-    if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
-        throw "Không tìm thấy file nguồn $source"
+    if (!(Test-Path -LiteralPath (Join-Path $patchRoot $file) -PathType Leaf)) {
+        throw "Thiếu file trong bộ vá: $file"
     }
-    if (!(Test-Path -LiteralPath $destination -PathType Leaf)) {
-        throw "Không tìm thấy file đích $destination"
+    if (!(Test-Path -LiteralPath (Join-Path $moodlePublic $file) -PathType Leaf)) {
+        throw "Thiếu file Moodle đích: $file"
     }
 }
 
 foreach ($file in $coreFiles) {
-    Move-Item -LiteralPath (Join-Path $patchRoot $file) `
+    Copy-Item -LiteralPath (Join-Path $patchRoot $file) `
         -Destination (Join-Path $moodlePublic $file) -Force -ErrorAction Stop
 }
 ~~~
 
-Sau khi di chuyển, Git trong `public\local` sẽ thấy ba file nguồn đã được lấy ra. Ba file đích nằm trong `moodle\public\course\format\amd`.
+`Copy-Item` giữ cả ba file nguồn trong repo để dùng lại khi cài trên máy khác. Sau khi cập nhật mã Moodle hoặc plugin, kiểm tra lại bộ vá tương ứng với bản Moodle trước khi áp dụng.
 
 ## 4. Cấu hình Laragon và cài Moodle
 
-### Chọn PHP và MySQL
+### VirtualHost và HTTPS
 
-Trong Laragon, chọn **Apache**, **PHP 8.3 x64** và **MySQL 8.4**. Dùng menu **PHP → Version** và **MySQL → Version** để chọn phiên bản đã cài. Mở `php.ini` từ menu PHP và đặt `max_input_vars = 5000` hoặc cao hơn. Bật các extension mà trình cài Moodle yêu cầu, gồm `mysqli`, `intl`, `curl`, `sodium`, `gd`, `zip` và `mbstring`. [Yêu cầu của Moodle 5.3](https://moodledev.io/general/releases/5.3)
+1. Bật **Auto SSL** trong Laragon. Dùng **Menu → Apache → SSL → Add laragon.crt to Trust Store** để Windows tin cậy chứng chỉ Laragon. Kiểm tra chứng chỉ có tên miền `moodle.test`. [Auto SSL của Laragon](https://laragon.org/docs/auto-ssl)
+2. Nếu file `C:\Windows\System32\drivers\etc\hosts` chưa có tên miền này, mở file bằng trình soạn thảo có quyền quản trị và thêm dòng sau.
 
-Nhấn **Start All**. Kiểm tra Apache và MySQL đều chạy. Trong **Terminal** của Laragon, gõ `powershell` nếu cửa sổ đang dùng Command Prompt, rồi chạy `php -v` để xác nhận đúng phiên bản PHP sẽ dùng cho các lệnh Moodle.
+   ~~~text
+   127.0.0.1 moodle.test
+   ~~~
 
-### Trỏ moodle.test vào thư mục public
-
-1. Bật **Auto SSL** bằng biểu tượng ổ khóa trên Laragon. Dùng **Menu → Apache → SSL → Add laragon.crt to Trust Store** để Windows tin cậy chứng chỉ cục bộ. [Auto SSL của Laragon](https://laragon.org/docs/auto-ssl)
-2. Mở Notepad với quyền quản trị và mở file `C:\Windows\System32\drivers\etc\hosts`. Thêm dòng sau nếu `moodle.test` chưa có trong file.
-
-~~~text
-127.0.0.1 moodle.test
-~~~
-
-3. Tạo file `C:\laragon\etc\apache2\sites-enabled\moodle.test.conf` theo mẫu bên dưới. Thay giá trị `MOODLE_PUBLIC` bằng đường dẫn tới thư mục `public` của bản Moodle vừa giải nén, dùng dấu `/` trong cấu hình Apache. Nếu đã có VirtualHost cho `moodle.test`, sửa các khối hiện có và giữ đường dẫn chứng chỉ riêng nếu đã cấu hình. Với file có tiền tố `auto.`, bỏ tiền tố này trước khi sửa để Laragon giữ cấu hình. [VirtualHost trong Laragon](https://laragon.org/docs/pretty-urls) · [Cấu trúc thư mục web của Moodle](https://moodledev.io/docs/5.3/guides/restructure)
+3. Tạo VirtualHost `moodle.test.conf` trong thư mục `etc\apache2\sites-enabled` của Laragon. Nếu `moodle.test` đã có VirtualHost, sửa cấu hình hiện có. Với cấu hình tự tạo có tiền tố `auto.`, Laragon hướng dẫn bỏ tiền tố đó trước khi chỉnh. [VirtualHost của Laragon](https://laragon.org/docs/pretty-urls)
+4. Mẫu dưới đây dùng Laragon tại `C:\laragon`. Dùng `$moodlePublic -replace '\\', '/'` trong PowerShell để lấy giá trị điền vào `MOODLE_PUBLIC`. Thay hai đường dẫn chứng chỉ theo vị trí Laragon và chứng chỉ thực tế. DocumentRoot của Moodle 5.3 trỏ vào `public`. [Cấu trúc Moodle 5.3](https://moodledev.io/docs/5.3/guides/restructure)
 
 ~~~apache
-Define MOODLE_PUBLIC "D:/Moodle Lab/moodle/public"
+Define MOODLE_PUBLIC "C:/Projects/moodle/public"
 
 <Directory "${MOODLE_PUBLIC}">
     Options FollowSymLinks
@@ -101,65 +119,86 @@ Define MOODLE_PUBLIC "D:/Moodle Lab/moodle/public"
 </VirtualHost>
 ~~~
 
-4. Nhấn **Reload** trong Laragon rồi mở `https://moodle.test`. HTTPS cho phép trình duyệt cấp quyền micro trên địa chỉ này.
+Bấm **Start All** để chạy Apache và MySQL. Nếu hai dịch vụ đã chạy, bấm **Reload** sau khi sửa VirtualHost. Dùng `https://moodle.test` để trình duyệt có thể cấp quyền micro.
 
-### Tạo cơ sở dữ liệu và chạy trình cài đặt
+### Database và trình cài đặt web
 
-1. Mở **Database** trên Laragon để vào HeidiSQL. Kết nối MySQL bằng tài khoản của máy bạn và chạy lệnh sau để tạo cơ sở dữ liệu trống.
+1. Với site cài mới, mở **Database** trong Laragon để vào HeidiSQL. Kết nối MySQL rồi tạo database trống bằng một tài khoản có quyền tạo database.
 
-~~~sql
-CREATE DATABASE moodle53 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-~~~
+   ~~~sql
+   CREATE DATABASE moodle53 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   ~~~
 
-2. Tạo thư mục dữ liệu ngoài các thư mục web, ví dụ `D:\Moodle Lab\moodledata` đặt cạnh thư mục `moodle`. Đây là nơi Moodle lưu tệp tải lên và dữ liệu chạy. Nếu chọn vị trí khác, dùng đúng vị trí đó trong trình cài và các lệnh Python bên dưới. [Thư mục dữ liệu Moodle](https://docs.moodle.org/503/en/Installing_Moodle)
-3. Mở **https://moodle.test** và đi qua trình cài đặt. Chọn trình điều khiển **MySQL (mysqli)** và dùng các giá trị dưới đây.
+2. Tạo thư mục dữ liệu mới và kiểm tra đường dẫn để điền vào trình cài. Chọn một thư mục trống cho site mới.
 
-| Mục | Giá trị mẫu |
-| --- | --- |
-| Địa chỉ web | `https://moodle.test` |
-| Thư mục dữ liệu | `D:\Moodle Lab\moodledata` |
-| Máy chủ cơ sở dữ liệu | `127.0.0.1` |
-| Cổng MySQL | `3306` |
-| Tên cơ sở dữ liệu | `moodle53` |
-| Tên đăng nhập và mật khẩu | Tài khoản MySQL đã dùng để kết nối HeidiSQL |
-| Tiền tố bảng | `mdl_` |
+   ~~~powershell
+   New-Item -ItemType Directory -Path $moodleData -Force | Out-Null
+   Write-Output $moodleData
+   ~~~
 
-4. Moodle tạo `config.php` ở thư mục gốc Moodle, ví dụ `D:\Moodle Lab\moodle\config.php`. Nếu trình cài yêu cầu lưu thủ công, lưu nội dung được cung cấp vào vị trí đó rồi tải lại trang.
-5. Tạo tài khoản quản trị và đặt tên site. Trong **Quản trị hệ thống → Thông báo** (**Site administration → Notifications**), hoàn tất cài **Microlearning** và **PDF Quiz AI** nếu Moodle còn hiện bước cập nhật plugin.
+3. Mở `https://moodle.test` rồi chạy trình cài đặt với **MySQL (mysqli)**. Tên database và thông tin kết nối phải khớp với máy bạn.
 
-Sau khi cài hoàn tất, xóa cache Moodle từ Terminal của Laragon. Với site đã cài Moodle trước đó, chạy thêm `php .\admin\cli\upgrade.php` trước lệnh xóa cache để Moodle cài hoặc nâng cấp plugin.
+   | Mục | Giá trị |
+   | --- | --- |
+   | Địa chỉ web | `https://moodle.test` |
+   | Thư mục dữ liệu | Đường dẫn `$moodleData` in ở bước trên |
+   | Máy chủ và cổng MySQL | `127.0.0.1` và `3306` theo cấu hình mặc định |
+   | Tên database | `moodle53` nếu dùng lệnh mẫu |
+   | Tên đăng nhập và mật khẩu | Tài khoản MySQL có quyền trên database này |
+   | Tiền tố bảng | `mdl_` |
+
+4. Moodle tạo `config.php` ở thư mục gốc. Nếu trình cài yêu cầu tự lưu, lưu nội dung nó cung cấp vào `config.php` tại vị trí đó rồi tiếp tục.
+5. Tạo tài khoản quản trị, đặt tên site và hoàn tất cài hai plugin nếu còn thông báo cập nhật tại **Quản trị hệ thống → Thông báo**.
+
+**Nếu Moodle đã cài**, dùng database và thư mục dữ liệu ghi trong `config.php`. Sau khi chép plugin và áp dụng bản vá, mở **Terminal** của Laragon, vào thư mục gốc Moodle rồi chạy `php .\admin\cli\upgrade.php` để Moodle cài hoặc nâng cấp plugin.
+
+Sau khi cài hoặc cập nhật, dùng Terminal Laragon để xóa cache. Nếu Terminal đang dùng Command Prompt, gõ `powershell` trước. Khi được hỏi, nhập đường dẫn đến thư mục gốc Moodle mà bạn đã giải nén.
 
 ~~~powershell
-Set-Location -LiteralPath 'D:\Moodle Lab\moodle'
+Set-Location -LiteralPath (Read-Host 'Nhap duong dan thu muc goc Moodle') -ErrorAction Stop
+php -v
 php .\admin\cli\purge_caches.php
 ~~~
 
-Trở lại trình duyệt và nhấn **Ctrl+F5**.
+Kiểm tra `php -v` đang dùng PHP 8.3 x64 của Laragon. Trở lại trình duyệt và nhấn **Ctrl+F5**.
 
-## 5. Khởi động hai dịch vụ Python
+## 5. Khởi động dịch vụ theo tính năng
 
-Cài **Python 3.13 x64** và cho phép trình cài thêm Python vào `PATH`. Mở PowerShell mới và kiểm tra bằng `python --version`. Mỗi dịch vụ có môi trường Python riêng trong thư mục dữ liệu đã chọn ở bước 4. Giữ cửa sổ của dịch vụ mở trong khi dùng tính năng tương ứng. [Tải Python cho Windows](https://www.python.org/downloads/windows/)
+| Tính năng | Cần chạy |
+| --- | --- |
+| Tạo Quiz hoặc bài giảng từ PDF | Dịch vụ PDF cổng `8002` và Gemini |
+| Tạo Quiz hoặc bài giảng từ Audio/Ghi âm | Trình duyệt chạy Whisper và gọi Gemini |
+| Nhập slide, chuẩn bị mẫu giọng và tạo WAV thuyết minh | Dịch vụ Speech cổng `8010`. Tạo WAV cần Moodle cron. Biên tập kịch bản bằng Gemini là tùy chọn. |
 
 ### PDF Quiz AI trên cổng 8002
 
-Mở một cửa sổ PowerShell và chạy khối lệnh sau. Khi cần bật lại dịch vụ, chạy lại hai dòng gán đường dẫn và dòng chạy `server.py`.
+Mở PowerShell tại thư mục gốc Moodle và chạy khối **Đặt biến đường dẫn** ở bước 3. Tạo môi trường và cài thư viện một lần.
 
 ~~~powershell
-$pdfService = 'D:\Moodle Lab\moodle\public\local\pdfquiz\python_service'
-$pdfVenv = 'D:\Moodle Lab\moodledata\pdfquiz-service\venv'
+$pdfService = Join-Path $pluginRoot 'pdfquiz\python_service'
+$pdfVenv = Join-Path $moodleData 'pdfquiz-service\venv'
+$pdfPython = Join-Path $pdfVenv 'Scripts\python.exe'
+
 python -m venv $pdfVenv
-& "$pdfVenv\Scripts\python.exe" -m pip install -r "$pdfService\requirements.txt"
-& "$pdfVenv\Scripts\python.exe" "$pdfService\server.py"
+& $pdfPython -m pip install -r (Join-Path $pdfService 'requirements.txt')
 ~~~
 
-1. Mở `http://127.0.0.1:8002/health`. Nếu trình duyệt trả về JSON có trạng thái `ok`, dịch vụ đã sẵn sàng nhận yêu cầu.
-2. Đăng nhập quản trị Moodle và vào **Quản trị hệ thống → Plugins → Local plugins → PDF Quiz AI**. Đặt **URL dịch vụ xử lý PDF** thành `http://127.0.0.1:8002`.
-3. Nhập **Gemini API key dùng chung của hệ thống**, hoặc cho phép người dùng nhập khóa riêng trên form. Chọn model mà dự án Google của bạn có quyền dùng, theo định dạng `gemini/<mã-model>` trong phần thiết lập PDF Quiz. [Tạo Gemini API key](https://ai.google.dev/gemini-api/docs/api-key)
-4. Lưu cấu hình và mở **Kiểm tra kết nối & trạng thái dịch vụ** tại `https://moodle.test/local/pdfquiz/admin_check.php`.
+Sau khi cài thư viện, chạy dịch vụ và giữ cửa sổ mở.
 
-### Thuyết minh bài giảng trên cổng 8010
+~~~powershell
+& $pdfPython -B (Join-Path $pdfService 'server.py')
+~~~
 
-1. Vào **Quản trị hệ thống → Plugins → Local plugins → Microlearning**. Đặt URL dịch vụ thuyết minh thành `http://127.0.0.1:8010`. Tạo token ngẫu nhiên bằng PowerShell và dán kết quả vào ô token của Moodle. Giữ token để nhập lại khi bật dịch vụ Python.
+1. Mở `http://127.0.0.1:8002/health` để kiểm tra. Khi cần OCR cho PDF scan, cài thêm **Tesseract OCR** và dữ liệu ngôn ngữ tiếng Việt, tiếng Anh. Trường `has_tesseract_ocr` trong kết quả health cho biết dịch vụ đã phát hiện Tesseract.
+2. Trong Moodle, vào **Quản trị hệ thống → Plugins → Local plugins → PDF Quiz AI** và đặt URL dịch vụ là `http://127.0.0.1:8002`.
+3. Nhập khóa Gemini dùng chung hoặc bật tùy chọn cho người dùng nhập khóa riêng. Chọn model mà dự án Google có quyền dùng, theo dạng `gemini/<mã-model>` trong cấu hình PDF Quiz. [Thiết lập khóa Gemini](https://ai.google.dev/gemini-api/docs/api-key)
+4. Lưu rồi mở [Kiểm tra kết nối dịch vụ PDF](https://moodle.test/local/pdfquiz/admin_check.php) bằng tài khoản quản trị. [Tài liệu plugin PDF](pdfquiz/README.md)
+
+Khi khởi động lại, chạy khối **Đặt biến đường dẫn**, ba dòng gán biến PDF rồi lệnh chạy `server.py`. Giữ môi trường đã tạo để dùng lại.
+
+### Microlearning Speech Engine trên cổng 8010
+
+Trong Moodle, vào **Quản trị hệ thống → Plugins → Local plugins → Microlearning** và đặt **URL dịch vụ thuyết minh** là `http://127.0.0.1:8010`. Tạo token một lần bằng lệnh dưới đây, dán kết quả vào **Token dịch vụ thuyết minh** và lưu.
 
 ~~~powershell
 $tokenBytes = New-Object byte[] 32
@@ -169,69 +208,79 @@ $generator.Dispose()
 [Convert]::ToBase64String($tokenBytes)
 ~~~
 
-2. Mở cửa sổ PowerShell thứ hai. Cài môi trường một lần bằng khối lệnh sau.
+Mở cửa sổ PowerShell riêng tại thư mục gốc Moodle, chạy khối **Đặt biến đường dẫn**, rồi tạo môi trường và cài thư viện một lần.
 
 ~~~powershell
-$speechEngine = 'D:\Moodle Lab\moodle\public\local\microlearning\engine'
-$speechRuntime = 'D:\Moodle Lab\moodledata\microlearning-speech'
+$speechEngine = Join-Path $pluginRoot 'microlearning\engine'
+$speechRuntime = Join-Path $moodleData 'microlearning-speech'
 $speechVenv = Join-Path $speechRuntime 'venv'
+$speechPython = Join-Path $speechVenv 'Scripts\python.exe'
+
 python -m venv $speechVenv
-& "$speechVenv\Scripts\python.exe" -m pip install -r "$speechEngine\requirements.txt"
+& $speechPython -m pip install -r (Join-Path $speechEngine 'requirements.txt')
 ~~~
 
-3. Khởi động dịch vụ. Nhập token đã lưu trong Moodle khi PowerShell hỏi. Khi mở một cửa sổ mới để bật lại dịch vụ, chạy lại ba dòng gán đường dẫn ở trên trước khối lệnh này.
+Chạy dịch vụ và nhập đúng token đang lưu trong Moodle khi được hỏi.
 
 ~~~powershell
 $env:MICROLEARNING_SPEECH_TOKEN = [System.Management.Automation.PSCredential]::new(
     'speech', (Read-Host 'Token dich vu thuyet minh' -AsSecureString)
 ).GetNetworkCredential().Password
 $env:HF_HOME = Join-Path $speechRuntime 'models'
-& "$speechVenv\Scripts\python.exe" -B "$speechEngine\server.py"
+& $speechPython -B (Join-Path $speechEngine 'server.py')
 ~~~
 
-VieNeu tải model từ Hugging Face ở lần tổng hợp giọng đầu tiên. Chờ tải xong trước khi đánh giá thời gian tạo WAV. [Tài liệu dịch vụ thuyết minh](microlearning/engine/README.md)
+Giữ cửa sổ dịch vụ mở. VieNeu tải model ở lần tổng hợp đầu tiên, cần kết nối Hugging Face lúc đó. Khi khởi động lại, chạy khối **Đặt biến đường dẫn**, bốn dòng gán biến Speech và khối chạy dịch vụ với token cũ. [Tài liệu Speech Engine](microlearning/engine/README.md)
 
-## 6. Chạy thử các tính năng
+## 6. Chạy thử bằng tài khoản giảng viên và sinh viên
 
-Tạo một khóa học mẫu. Dùng tài khoản giảng viên có quyền chỉnh sửa để tạo hoạt động và ghi danh một tài khoản sinh viên để kiểm tra navbar.
+Tạo một khóa học mẫu, dùng tài khoản có quyền chỉnh sửa hoạt động và ghi danh một tài khoản với vai trò **Sinh viên**.
 
-### Thêm trắc nghiệm vào khóa học
+### Giảng viên tạo trắc nghiệm
 
-1. Mở khóa học và bật **Chế độ chỉnh sửa**. Trong một mục của khóa học, bấm **Thêm nội dung** hoặc **Thêm hoạt động hoặc tài nguyên**, rồi chọn **Trắc nghiệm → Thêm**.
-2. Hộp chọn hiện **Theo cách thông thường**, **Từ tài liệu** (audio), **Ghi âm trực tiếp** và **Từ file PDF**.
-3. Thử **Từ file PDF** với một PDF nhỏ có lớp chữ. Đặt tên bài, chọn số câu hỏi và nhấn **Tạo trắc nghiệm từ PDF**. Giữ trang mở đến khi tạo xong. Bài trắc nghiệm được tạo ở trạng thái ẩn với sinh viên để giảng viên kiểm tra câu hỏi trước khi bật hiển thị.
-4. Thử **Từ tài liệu** với một MP3 ngắn, hoặc **Ghi âm trực tiếp** rồi cấp quyền micro. Nhập khóa Gemini cá nhân trong form audio hoặc ghi âm. Lần đầu trình duyệt sẽ tải model Whisper để chép lời.
+1. Bật **Chế độ chỉnh sửa**. Trong một phần học, chọn **Thêm nội dung → Hoạt động → Trắc nghiệm → Thêm**.
+2. Chọn **Theo cách thông thường**, **Từ audio**, **Ghi âm trực tiếp** hoặc **Từ file PDF**. Thử một PDF nhỏ có lớp chữ, một MP3 ngắn hoặc ghi một đoạn qua micro. Audio và ghi âm cần nhập khóa Gemini trong form và tải Whisper ở lần đầu.
+3. Xem trước kết quả, sau đó dùng nút lưu ở bản xem trước. Với Audio/Ghi âm, nút hiện là **Lưu vào lịch sử**. Kết quả của luồng trong khóa học là một hoạt động **Trắc nghiệm** ẩn để giảng viên duyệt câu hỏi trước khi bật hiển thị.
 
-### Dùng AI hỗ trợ học tập với tài khoản sinh viên
+### Giảng viên tạo bài giảng dạng thẻ
 
-Đăng nhập tài khoản đã ghi danh vào khóa học. Nhấn **AI hỗ trợ học tập** trên thanh điều hướng. Trang này mở ba công cụ ôn tập **Audio thành quiz**, **Ghi âm thành quiz** và **PDF to quiz** cùng các liên kết lịch sử.
+1. Trong cùng phần học, chọn **Thêm nội dung → Hoạt động → Bài học → Thêm**, rồi chọn PDF, Audio hoặc Ghi âm trực tiếp.
+2. Tạo bản nháp. Bấm **Chỉnh sửa nội dung**, duyệt hoặc sửa từng phần rồi chọn **Áp dụng chỉnh sửa**.
+3. Bấm **Công bố bài giảng**. Moodle tạo tài nguyên **Trang** trong phần học đã chọn. Đăng nhập tài khoản sinh viên và mở Trang đó để kiểm tra các thẻ bài giảng.
 
-### Tạo WAV lời giảng
+### Sinh viên tạo và lưu nội dung tự học
 
-1. Trong khóa học, mở **Xem thêm → Thuyết minh bài giảng** bằng tài khoản có quyền chỉnh sửa.
-2. Chọn **Nhập slide** để lấy nội dung từ PPTX, PDF có lớp chữ hoặc TXT. Bạn cũng có thể mở **Tạo lời giảng → Từ bản ghi âm** và tải AAC, FLAC, M4A, MP3, OGG hoặc WAV để Whisper chép lời tiếng Việt trong trình duyệt. Luồng bản ghi âm hỗ trợ tối đa 30 phút và 500 MB.
-3. Duyệt hoặc chỉnh kịch bản, chọn giọng đọc AI miền Bắc hoặc miền Nam rồi bấm **Tạo lời giảng**. Nếu muốn Gemini giúp biên tập kịch bản, thêm khóa cá nhân và model trong **Cấu hình AI**, rồi bật đồng ý gửi kịch bản và chọn **Biên tập bằng Gemini**.
-4. Giữ dịch vụ giọng đọc chạy. Khi bài hiện **Đang chờ Moodle cron**, mở Terminal Laragon và chạy lệnh dưới đây để Moodle xử lý hàng đợi. Sau đó chọn **Làm mới trạng thái** để nghe hoặc tải WAV.
+- **Hỗ trợ quiz** trên thanh điều hướng có ba nguồn Audio, Ghi âm và PDF để tạo tóm tắt và câu hỏi tự luyện.
+- **Hỗ trợ bài giảng** có ba nguồn tương ứng để tạo bài đọc dạng thẻ. Các thẻ có thể chứa ví dụ, bài tập và lời giải tùy nội dung nguồn.
+- Sau khi tạo, bấm **Lưu vào lịch sử** rồi mở **Lịch sử Audio và Ghi âm** hoặc **Lịch sử PDF** trong mục đang dùng. Mỗi mục Quiz hoặc Bài giảng mở đúng loại nội dung tương ứng.
 
-~~~powershell
-Set-Location -LiteralPath 'D:\Moodle Lab\moodle'
-php .\admin\cli\cron.php
-~~~
+### Giảng viên tạo WAV thuyết minh
 
-Khi chạy Moodle thường xuyên, dùng **Windows Task Scheduler** để gọi `php.exe` với đường dẫn đến `admin\cli\cron.php` trong thư mục Moodle đã chọn mỗi phút. Ví dụ điền `"D:\Moodle Lab\moodle\admin\cli\cron.php"` vào ô đối số, gồm cả dấu nháy vì đường dẫn có khoảng trắng. Chọn đúng file `php.exe` của phiên bản PHP đang dùng trong Laragon. [Cấu hình Moodle cron](https://docs.moodle.org/503/en/Cron)
+1. Trong khóa học, vào **Xem thêm → Thuyết minh bài giảng**. Dùng **Nhập slide** cho PPTX, PDF có lớp chữ hoặc TXT. Trong **Tạo lời giảng → Từ bản ghi âm**, có thể chọn AAC, FLAC, M4A, MP3, OGG hoặc WAV và bấm **Chép lời từ bản ghi**. Luồng chép lời hỗ trợ tối đa 30 phút và 500 MB.
+2. Duyệt kịch bản, chọn giọng AI có sẵn hoặc dùng mẫu giọng đã lưu ở **Giọng giảng viên**. Nếu muốn Gemini biên tập kịch bản, đặt khóa cá nhân và model ở **Cấu hình AI**, đồng ý gửi kịch bản rồi bấm **Biên tập bằng Gemini**.
+3. Bấm **Tạo lời giảng**. Khi thấy **Đang chờ Moodle cron**, giữ Speech Engine chạy rồi mở Terminal Laragon tại thư mục gốc Moodle và chạy:
 
-## 7. Khởi động lại và xử lý lỗi thường gặp
+   ~~~powershell
+   php .\admin\cli\cron.php
+   ~~~
 
-Khi mở lại máy, nhấn **Start All** trong Laragon, vào `https://moodle.test`, rồi khởi động dịch vụ Python theo tính năng cần dùng. Tạo bài quiz từ PDF cần dịch vụ `8002`. Tạo WAV lời giảng cần dịch vụ `8010` và Moodle cron. Audio và ghi âm thành quiz dùng trình duyệt và Gemini.
+4. Bấm **Làm mới trạng thái** để nghe hoặc tải WAV khi hoàn tất. Khi chạy site thường xuyên, dùng **Windows Task Scheduler** để gọi đúng `php.exe` của Laragon với đường dẫn đến `admin\cli\cron.php` của site mỗi phút. Đặt đường dẫn đối số trong dấu nháy nếu có khoảng trắng. [Hướng dẫn Moodle cron](https://docs.moodle.org/503/en/Cron)
 
-| Hiện tượng | Kiểm tra |
+## 7. Khởi động lại và xử lý lỗi
+
+Mỗi lần mở máy, bấm **Start All** trong Laragon và vào `https://moodle.test`. Bật lại dịch vụ Python theo tính năng cần dùng ở bước 5. Nếu đang thử tạo WAV, bảo đảm cron chạy sau khi gửi tác vụ.
+
+| Hiện tượng | Cách kiểm tra |
 | --- | --- |
-| `moodle.test` không mở được, mở sai trang hoặc thiếu CSS | Kiểm tra dòng `127.0.0.1 moodle.test` trong file `hosts` và đường dẫn `MOODLE_PUBLIC` trong cấu hình Apache, rồi nhấn **Reload** trong Laragon. |
-| **Trắc nghiệm → Thêm** đi thẳng vào form mặc định | Kiểm tra cả ba file ở bước 3, chạy `purge_caches.php` rồi nhấn **Ctrl+F5**. |
-| Sinh viên thiếu mục **AI hỗ trợ học tập** | Kiểm tra tài khoản đã ghi danh với vai trò sinh viên và hai plugin đã cài xong. |
-| Trình duyệt chưa dùng được micro | Mở `https://moodle.test` bằng chứng chỉ đã tin cậy và cấp quyền micro cho site. |
-| PDF báo không kết nối được `127.0.0.1:8002` | Chạy lại `pdfquiz\python_service\server.py` trong môi trường PDF và thử endpoint `/health`. |
-| Lời giảng giữ trạng thái **Đang chờ Moodle cron** | Bật dịch vụ thuyết minh và chạy `admin\cli\cron.php` sau khi gửi yêu cầu. |
-| Dịch vụ thuyết minh báo lỗi xác thực | So sánh token trong cấu hình Moodle và token đã nhập khi chạy Python. |
-| Gemini báo lỗi khóa, model hoặc hạn mức | Kiểm tra khóa, quyền dùng model và hạn mức của dự án trong Google AI Studio. Thử lại với PDF ít trang hoặc kịch bản ngắn hơn. |
-| Moodle từ chối tệp tải lên lớn | Kiểm tra `upload_max_filesize` và `post_max_size` trong `php.ini` cùng giới hạn tải lên của Moodle và plugin. Nếu chỉnh PHP, khởi động lại Apache. |
+| Clone lỗi hoặc clone ra bản khác | Kiểm tra quyền truy cập repo và chạy `git branch --show-current` trong `public\local`. Bản clone mới dùng nhánh `main`. |
+| `moodle.test` mở sai site, thiếu CSS hoặc báo lỗi chứng chỉ | Kiểm tra file `hosts`, DocumentRoot trỏ đúng `public` và đường dẫn chứng chỉ trong VirtualHost. Reload Laragon. |
+| Bấm **Trắc nghiệm → Thêm** hoặc **Bài học → Thêm** đi vào form mặc định | Kiểm tra ba file Activity Chooser, hai plugin đã cài và các file AMD đã build. Chạy purge cache rồi nhấn **Ctrl+F5**. |
+| Thiếu **Hỗ trợ quiz** hoặc **Hỗ trợ bài giảng** | Thử tài khoản sinh viên đã ghi danh, kiểm tra quyền dùng công cụ và quyền hiển thị trên thanh điều hướng ở khóa học. |
+| Trình duyệt chưa dùng được micro | Mở site qua HTTPS với chứng chỉ đã tin cậy và cấp quyền micro cho `moodle.test`. |
+| Không kết nối được dịch vụ PDF | Chạy PDF service và kiểm tra `http://127.0.0.1:8002/health`. Nếu PDF scan thiếu chữ, kiểm tra cấu hình OCR/Tesseract và Vision trong plugin. |
+| Speech Engine báo lỗi xác thực hoặc giọng đọc chưa sẵn sàng | Kiểm tra cổng `8010` và token trong plugin trùng với token nhập khi chạy Python. |
+| WAV đứng ở **Đang chờ Moodle cron** | Giữ Speech Engine chạy, gọi `php .\admin\cli\cron.php` ở thư mục Moodle rồi bấm **Làm mới trạng thái**. |
+| Gemini báo lỗi khóa, model hoặc hạn mức | Kiểm tra khóa và model đang dùng trong luồng tương ứng. Audio/Ghi âm dùng model mặc định trong [cấu hình frontend](microlearning/frontend/src/config.js). Thử đầu vào ngắn để kiểm tra lại. |
+| Moodle từ chối tệp lớn | Kiểm tra `upload_max_filesize`, `post_max_size`, giới hạn site, khóa học và plugin. Reload Apache sau khi sửa `php.ini`. |
+
+Để xem dữ liệu, mở database của site trong HeidiSQL. Tên database, tiền tố bảng và vị trí dữ liệu được cấu hình trong `config.php`. Các bảng `local_microlearning_*` và `local_pdfquiz_*` thuộc cùng database Moodle và dùng tiền tố của site, ví dụ `mdl_`.
