@@ -33,6 +33,22 @@ Luồng PDF lecture xử lý toàn bộ khoảng trang đã chọn. Nội dung �
 
 Nếu một lần gọi Gemini cho bài tập bị rate limit, hệ thống dùng bài tập dự phòng dựa trên nội dung nguồn thay vì làm hỏng toàn bộ bài giảng.
 
+### Kiểm chéo quiz bằng model thứ hai (chạy khi bấm nút)
+
+Ở màn hình review của giảng viên có nút **Kiểm chéo bằng AI**, dùng được cho cả quiz từ PDF lẫn quiz từ Audio/Record. Mặc định hệ thống **không** tự kiểm chéo để tiết kiệm token. Chỉ khi bấm nút, một model **khác** (cấu hình ở Verifier model) mới đọc lại tài liệu nguồn và chấm từng câu:
+
+1. Model kiểm tra **tự giải** câu hỏi chỉ từ tài liệu, không được biết đáp án của model sinh (chấm mù).
+2. Nó phải trích **nguyên văn** một câu trong tài liệu làm bằng chứng; code kiểm tra câu trích đó có thật trong nguồn.
+3. Câu đạt khi đáp án trùng, nguồn hỗ trợ rõ ràng, không mơ hồ và bằng chứng tồn tại. Kết quả hiển thị nhãn **Khớp với nguồn / Cần xem lại / Chưa kiểm tra được** cho từng câu và một thanh tổng kết. Nút này chỉ gắn nhãn, không tự sửa hay sinh lại câu hỏi.
+4. Với Audio/Record, nguồn đối chiếu là transcript của đúng phần đó. Lưu ý transcript do Whisper nhận dạng nên có thể sai chính tả; việc kiểm chéo không sửa lỗi nhận dạng.
+5. Lỗi của model kiểm tra (hết quota, JSON hỏng) chỉ cho kết quả **Chưa kiểm tra được**.
+
+Tuỳ chọn *Always verify automatically when generating* trong trang quản trị bật chế độ tự kiểm chéo ngay khi sinh nội dung; câu không đạt được sinh lại một lần.
+
+**Chỉnh vai trò của model kiểm tra bằng `SKILL.md`**: sửa file `python_service/skills/quiz-verifier/SKILL.md` (ví dụ đổi "tiến sĩ" thành vai trò hoặc tiêu chuẩn chấm khác). File được đọc lại ở mỗi lần bấm, không cần khởi động lại dịch vụ. Phần định dạng JSON và quy tắc chấm mù nằm trong code nên sửa SKILL.md không làm hỏng kết quả. Dùng biến `PDFQUIZ_VERIFY_SKILL` để trỏ tới file khác.
+
+Cấu hình: `PDFQUIZ_VERIFY_MODEL` trong `python_service/.env`, hoặc các mục *Verifier model*, *Verifier API key* trong trang quản trị Moodle (model ngoài Gemini cần key riêng, ví dụ Groq: `groq/openai/gpt-oss-120b`). Nút ở luồng Audio/Record yêu cầu plugin `local_pdfquiz` đã cài. Test: `cd python_service && python -m unittest tests.test_verifier -v`.
+
 ### AI hỗ trợ học tập cho sinh viên
 
 Plugin có trang PDF cá nhân và lịch sử kết quả. Sinh viên có thể tải PDF, xem tóm tắt/câu hỏi, tinh chỉnh kết quả và quản lý quyền chia sẻ theo `private`, `group`, `course` hoặc `public`.

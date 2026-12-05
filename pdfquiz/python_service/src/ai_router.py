@@ -176,7 +176,11 @@ def _parse_json_response(response_text: str) -> dict:
 
 
 def safe_litellm_call(model: str, messages: list, max_tokens: int, api_key: str = "", retry_count: int = 0) -> dict:
-    effective_key = (api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    effective_key = (api_key or "").strip()
+    if not effective_key and model.lower().startswith(("gemini/", "vertex_ai/")):
+        # Only fall back to the Gemini key for Gemini models; other providers
+        # (openai/, anthropic/...) read their own env vars through LiteLLM.
+        effective_key = os.getenv("GEMINI_API_KEY", "").strip()
     try:
         kwargs = {
             "model": model,

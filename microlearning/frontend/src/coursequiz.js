@@ -21,6 +21,45 @@ const card = (title, children) => el('section', {class: 'card mb-3'}, el('div', 
   el('h3', {class: 'h5 card-title'}, title), ...children,
 ]));
 
+const VERDICT = {
+  pass: ['success', 'Khớp với nguồn'],
+  fail: ['danger', 'Cần xem lại'],
+  unsure: ['secondary', 'Chưa kiểm tra được'],
+};
+
+/** Nhãn kết quả kiểm chéo của một câu hỏi (null nếu chưa kiểm chéo). */
+function verifyBadge(question) {
+  const result = question.verification;
+  if (!result || typeof result !== 'object') return null;
+  const [tone, label] = VERDICT[result.verdict] || VERDICT.unsure;
+  const issues = (Array.isArray(result.issues) ? result.issues : []).filter(Boolean).join(' ');
+  return el('p', {class: 'small mb-1'}, [
+    el('span', {class: `badge bg-${tone} text-bg-${tone} me-1`}, label),
+    result.verdict === 'pass' && result.evidence
+      ? el('span', {class: 'text-muted fst-italic'}, `Bằng chứng: “${result.evidence}”`)
+      : (issues ? el('span', {class: `text-${tone}`}, issues) : null),
+  ]);
+}
+
+function verifyBanner(draft) {
+  const v = draft.verification;
+  if (!v || typeof v !== 'object') return null;
+  return el('div', {class: `alert alert-${v.failed ? 'warning' : 'success'}`}, [
+    `Đã kiểm chéo bằng ${v.model}: ${v.passed}/${v.checked} câu khớp với nguồn, ${v.failed} câu cần xem lại, ${v.unsure} câu chưa kiểm tra được.`,
+    v.same_model_as_generator ? el('div', {class: 'small'}, 'Model kiểm tra trùng model sinh nội dung nên độ tin cậy thấp hơn.') : null,
+  ]);
+}
+
+/** Bỏ kết quả kiểm chéo cũ trước khi gửi lại cho Gemini để sinh lại. */
+function withoutVerification(draft) {
+  if (!draft) return draft;
+  const {verification, ...rest} = draft;
+  return {...rest, segments: (draft.segments || []).map(segment => ({
+    ...segment,
+    quiz: (segment.quiz || []).map(({verification: omitted, ...question}) => question),
+  }))};
+}
+
 class CourseQuiz {
   constructor(root, opts, lectureEditor) {
     this.root = root; this.opts = opts; this.key = new KeyStore();
@@ -468,6 +507,7 @@ class CourseQuiz {
       el('p', {}, seg.segment_summary),
       el('ol', {class: 'ps-3'}, seg.quiz.map(q => el('li', {class: 'mb-3'}, [
         el('p', {class: 'fw-semibold mb-1'}, q.question),
+        verifyBadge(q),
         el('ul', {class: 'list-unstyled mb-1'}, q.options.map(opt => el('li', {
           class: opt === q.correct_answer ? 'text-success fw-semibold' : '',
         }, (opt === q.correct_answer ? '✓ ' : '') + opt))),
@@ -479,9 +519,10 @@ class CourseQuiz {
     this.retryBtn2 = button(S.retryBtn, () => this.generateFromParts(null, ''), 'outline-secondary');
     this.regenBtn2 = button(S.regenBtn, () => this.generateFromParts(draft, this.note.value.trim()), 'outline-primary');
     this.startOverBtn = button('Làm lại từ đầu', () => this.resetAll(), 'outline-danger');
-    const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn]);
+    this.verifyBtn = this.verifyButton();
+    const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [this.saveBtn2, this.verifyBtn, this.retryBtn2, this.regenBtn2, this.startOverBtn]);
 
-    mount(this.result, [summary, ...segments, actions]);
+    mount(this.result, [verifyBanner(draft), summary, ...segments, actions]);
     this.result.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
@@ -513,6 +554,7 @@ class CourseQuiz {
       if (Array.isArray(segment.quiz) && segment.quiz.length) children.push(el('h4', {class: 'h6'}, 'Câu hỏi ôn tập'),
         el('ol', {class: 'ps-3'}, segment.quiz.map(question => el('li', {class: 'mb-2'}, [
           el('p', {class: 'fw-semibold'}, question.question),
+          verifyBadge(question),
           el('ol', {type: 'A', class: 'mb-2'}, (Array.isArray(question.options) ? question.options : []).map(option => el('li', {
             class: option === question.correct_answer ? 'text-success fw-semibold' : '',
           }, option))),
@@ -529,10 +571,11 @@ class CourseQuiz {
     this.retryBtn2 = button(S.retryBtn, () => this.generateFromParts(null, ''), 'outline-secondary');
     this.regenBtn2 = button(S.regenBtn, () => this.generateFromParts(draft, this.note.value.trim()), 'outline-primary');
     this.startOverBtn = button('Làm lại từ đầu', () => this.resetAll(), 'outline-danger');
+    this.verifyBtn = this.verifyButton();
     const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [
-      this.editLectureBtn, this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn,
+      this.editLectureBtn, this.saveBtn2, this.verifyBtn, this.retryBtn2, this.regenBtn2, this.startOverBtn,
     ]);
-    mount(this.result, [notice ? el('p', {class: 'alert alert-success'}, notice) : null, actions, summary, ...segments]);
+    mount(this.result, [notice ? el('p', {class: 'alert alert-success'}, notice) : null, verifyBanner(draft), actions, summary, ...segments]);
     actions.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
@@ -552,10 +595,52 @@ class CourseQuiz {
   }
 
   setDraftBusy(value, activeBtn, busyLabel) {
-    [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn, this.editLectureBtn].forEach(button => {
+    [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn, this.editLectureBtn, this.verifyBtn].forEach(button => {
       if (button) button.disabled = value;
     });
     if (value && activeBtn) activeBtn.textContent = busyLabel;
+  }
+
+  /** Nút kiểm chéo: chỉ chạy khi giảng viên bấm, để không tốn token ngoài ý muốn. */
+  verifyButton() {
+    const unavailable = !this.opts.verifyUrl || !this.parts?.length;
+    const btn = button('Kiểm chéo bằng AI', () => this.verifyDraft(), 'outline-primary');
+    if (unavailable) {
+      btn.disabled = true;
+      btn.title = 'Cần cài plugin local_pdfquiz và dịch vụ Python để kiểm chéo.';
+    }
+    return btn;
+  }
+
+  async verifyDraft() {
+    if (this.busy || this.editingLecture || this.created || !this.quizDraft || !this.opts.verifyUrl) return;
+    this.busy = true; this.showError('');
+    this.setDraftBusy(true, this.verifyBtn, 'Đang kiểm chéo…');
+    try {
+      const data = new FormData();
+      data.append('sesskey', this.opts.sesskey);
+      data.append('courseid', this.opts.courseid);
+      data.append('content', JSON.stringify(this.quizDraft));
+      // Nguồn đối chiếu là transcript của đúng phần đó, nên model kiểm tra không phải đọc cả bài.
+      data.append('sources', JSON.stringify(this.parts.map(part => part.text)));
+      data.append('apikey', this.apiKey.value.trim());
+      const response = await fetch(this.opts.verifyUrl, {method: 'POST', body: data, credentials: 'same-origin'});
+      let result;
+      try { result = await response.json(); }
+      catch { throw new Error('Dịch vụ kiểm chéo không trả về dữ liệu hợp lệ. Kiểm tra dịch vụ Python và plugin local_pdfquiz.'); }
+      if (!response.ok || !result.content) {
+        throw new Error(result.message || result.error?.message || (typeof result.error === 'string' ? result.error : '') || 'Kiểm chéo không thành công.');
+      }
+      this.quizDraft = result.content;
+      this.busy = false;
+      this.renderDraft();
+    } catch (error) {
+      this.showError(error.message);
+      this.setDraftBusy(false);
+      this.verifyBtn.textContent = 'Kiểm chéo bằng AI';
+    } finally {
+      this.busy = false;
+    }
   }
 
   async generateFromParts(previous, feedback) {
@@ -571,7 +656,7 @@ class CourseQuiz {
       this.progress.setStep(this.isLecture ? 'Đang soạn bài giảng bằng Gemini' : S.stepGemini);
       const generate = this.isLecture ? generateLecture : generateQuiz;
       const generated = await generate({apiKey: this.apiKey.value.trim(), model: DEFAULT_GEMINI_MODEL,
-        parts: this.parts, questionCount: this.questionCount, previous, feedback, signal,
+        parts: this.parts, questionCount: this.questionCount, previous: withoutVerification(previous), feedback, signal,
         onRetry: attempt => this.progress.setStep(`Đang ${this.isLecture ? 'soạn bài giảng' : 'tạo câu hỏi'} (thử lại lần ${attempt})`)});
       signal.throwIfAborted();
       this.quizDraft = generated.content;

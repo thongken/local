@@ -25,6 +25,28 @@ class pdf_client {
         return $model !== '' ? $model : 'gemini/gemini-3.5-flash-lite';
     }
 
+    public static function verify_enabled(): bool {
+        // Automatic verification is opt-in: it costs extra tokens. Teachers normally use the on-demand button.
+        return (bool)get_config('local_pdfquiz', 'enableverify');
+    }
+
+    public static function verify_model(): string {
+        $model = trim((string)get_config('local_pdfquiz', 'verifymodel'));
+        return $model !== '' ? $model : 'gemini/gemini-3.8-flash';
+    }
+
+    /** Fields telling the Python service to re-check every question with a second model. */
+    public static function verify_fields(): array {
+        if (!self::verify_enabled()) {
+            return ['verify' => '0'];
+        }
+        return [
+            'verify' => '1',
+            'verify_model' => self::verify_model(),
+            'verify_api_key' => trim((string)get_config('local_pdfquiz', 'verifyapikey')),
+        ];
+    }
+
     public static function max_pages(): int {
         $max = (int)get_config('local_pdfquiz', 'maxpages');
         return $max >= 1 ? $max : 100;
@@ -121,7 +143,7 @@ class pdf_client {
             'enable_ocr' => ($enableocr === false || $enableocr) ? '1' : '0',
             'output_type' => (string)($options['output_type'] ?? 'quiz'),
             'user_message' => (string)($options['user_message'] ?? ''),
-        ];
+        ] + self::verify_fields();
         foreach (array_values($files) as $index => $file) {
             if (!is_readable($file['path'])) {
                 throw new \moodle_exception('invalidsource', 'local_pdfquiz');
@@ -174,6 +196,57 @@ class pdf_client {
     }
 
     /**
+     * On-demand cross-check of a generated quiz by the verifier model. Nothing is regenerated.
+     *
+     * @param array $content Content with segments[].quiz[]
+     * @param string[] $sources Source text per segment (e.g. transcript of each audio part); may be empty
+     * @param string $extractedtext Whole-document fallback source
+     * @return array Content with verification added to every question
+     */
+    public static function verify_content(array $content, array $sources, string $extractedtext, array $options = []): array {
+        if (!function_exists('curl_init')) {
+            throw new \moodle_exception('serviceerror', 'local_pdfquiz', '', 'PHP cURL extension is not enabled.');
+        }
+        $payload = [
+            'content' => $content,
+            'sources' => array_values(array_map('strval', $sources)),
+            'extracted_text' => $extractedtext,
+            'model' => trim((string)($options['model'] ?? '')) ?: self::default_model(),
+            'api_key' => self::resolve_api_key((string)($options['api_key'] ?? '')),
+            'verify_model' => self::verify_model(),
+            'verify_api_key' => trim((string)get_config('local_pdfquiz', 'verifyapikey')),
+        ];
+        $ch = curl_init(self::base_url() . '/api/v1/verify-quiz');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => self::timeout(),
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            CURLOPT_HTTPHEADER => ['Accept: application/json', 'Content-Type: application/json'],
+        ]);
+        $body = curl_exec($ch);
+        $err = curl_error($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($body === false) {
+            throw new \moodle_exception('serviceerror', 'local_pdfquiz', '',
+                'Cannot connect to ' . self::base_url() . ' (' . $err . ')');
+        }
+        $decoded = json_decode((string)$body, true);
+        if ($status < 200 || $status >= 300 || !is_array($decoded)) {
+            $detail = is_array($decoded) ? ($decoded['detail'] ?? 'Invalid response') : 'Invalid response';
+            if (!is_string($detail)) {
+                $detail = json_encode($detail, JSON_UNESCAPED_UNICODE);
+            }
+            throw new \moodle_exception('serviceerror', 'local_pdfquiz', '',
+                'HTTP ' . $status . ': ' . \core_text::substr($detail, 0, 350));
+        }
+        return $decoded;
+    }
+
+    /**
      * Refine an already-generated summary & quiz using natural-language user feedback.
      */
     public static function refine_pdf(
@@ -199,7 +272,7 @@ class pdf_client {
             'model' => $model,
             'api_key' => $apikey,
             'output_type' => (($options['output_type'] ?? 'quiz') === 'lecture') ? 'lecture' : 'quiz',
-        ];
+        ] + self::verify_fields();
         $ch = curl_init(self::base_url() . '/api/v1/refine-pdf');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,

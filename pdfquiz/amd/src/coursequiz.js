@@ -41,6 +41,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                 'lecturemessage', 'lecturegenerate', 'savelecture', 'lecturecreated', 'viewlecture',
                 'lectureexercises', 'lecturequiz', 'lectureexerciseexpected', 'lectureexercisesolution',
                 'lectureincomplete',
+                'verify_button', 'verify_running', 'verify_done', 'verify_failed',
+                'verify_banner', 'verify_samemodel', 'verify_pass', 'verify_fail', 'verify_unsure', 'verify_evidence',
             ];
             if (isLecture) {
                 strKeys.push('lecturepreviewheading', ...LectureEditor.stringKeys.filter(key => !strKeys.includes(key)));
@@ -279,9 +281,20 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                             const isCorrect = String(o).trim() === String(q.correct_answer || '').trim();
                             return `<li class="${isCorrect ? 'pdfquiz-option-correct' : ''}">${escapeHtml(o)}${isCorrect ? ' ✓' : ''}</li>`;
                         }).join('');
+                        const vr = q.verification && typeof q.verification === 'object' ? q.verification : null;
+                        let verifyHtml = '';
+                        if (vr) {
+                            const kind = ['pass', 'fail'].includes(vr.verdict) ? vr.verdict : 'unsure';
+                            const cls = {pass: 'success', fail: 'danger', unsure: 'secondary'}[kind];
+                            const issues = Array.isArray(vr.issues) ? vr.issues.filter(Boolean) : [];
+                            verifyHtml = `<div class="small mb-2"><span class="badge bg-${cls} text-bg-${cls}">${escapeHtml(S['verify_' + kind])}</span>
+                                ${kind !== 'pass' && issues.length ? ` <span class="text-${cls}">${escapeHtml(issues.join(' '))}</span>` : ''}
+                                ${kind === 'pass' && vr.evidence ? ` <span class="text-muted fst-italic">${escapeHtml(S.verify_evidence)}: “${escapeHtml(vr.evidence)}”</span>` : ''}</div>`;
+                        }
                         qsHtml += `
-                            <div class="border rounded p-3 mb-2">
+                            <div class="border rounded p-3 mb-2 ${vr && vr.verdict === 'fail' ? 'border-danger' : ''}">
                                 <h6>${j + 1}. ${escapeHtml(q.question)}</h6>
+                                ${verifyHtml}
                                 <ol type="A">${optsHtml}</ol>
                                 <p class="text-muted small mb-0"><strong>${escapeHtml(S.explanation)}:</strong> ${escapeHtml(q.explanation || '')}</p>
                             </div>
@@ -300,6 +313,18 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                     `;
                 });
 
+                const vs = content.verification && typeof content.verification === 'object' ? content.verification : null;
+                const verifyBannerHtml = vs ? `<div class="alert alert-${vs.failed ? 'warning' : 'success'} py-2 mb-3">
+                    ${escapeHtml(S.verify_banner
+                        .replace('{$a->model}', vs.model || '')
+                        .replace('{$a->passed}', vs.passed || 0)
+                        .replace('{$a->checked}', vs.checked || 0)
+                        .replace('{$a->failed}', vs.failed || 0)
+                        .replace('{$a->unsure}', vs.unsure || 0)
+                        .replace('{$a->regenerated}', vs.regenerated || 0))}
+                    ${vs.same_model_as_generator ? `<div class="small">${escapeHtml(S.verify_samemodel)}</div>` : ''}
+                </div>` : '';
+
                 const chipsHtml = QUICK_CHIPS.map(chip =>
                     `<button type="button" class="btn btn-outline-secondary btn-sm pdfquiz-chip" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`
                 ).join('');
@@ -311,6 +336,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                                 <h5 class="mb-0">${escapeHtml(isLecture ? S.lecturepreviewheading : S.previewheading)}</h5>
                                 <div class="d-flex flex-wrap gap-2">
                                     ${isLecture ? `<button type="button" id="pq-edit-lecture-btn" class="btn btn-outline-primary">${escapeHtml(S.lectureeditbutton)}</button>` : ''}
+                                    <button type="button" id="pq-verify-btn" class="btn btn-outline-primary" ${meta.extractedtext ? '' : 'disabled'}>${escapeHtml(S.verify_button)}</button>
                                     <button type="button" id="pq-save-moodle-btn" class="btn btn-success" ${lectureMissingExercises ? 'disabled' : ''}>${escapeHtml(isLecture ? S.savelecture : S.savetomoodle)} (${isLecture ? `${totalExercises} ${escapeHtml(S.lectureexercises)}, ${totalQ} ${escapeHtml(S.lecturequiz)}` : totalQ})</button>
                                 </div>
                             </div>
@@ -332,6 +358,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         </div>
                     </div>
 
+                    ${verifyBannerHtml}
                     ${showSummary ? `<div class="card mb-3">
                         <div class="card-body">
                             <h5>${escapeHtml(S.summary)}</h5>
@@ -362,6 +389,47 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         resultBox.querySelector('#pq-edit-lecture-btn').focus();
                     };
                     LectureEditor.open(resultBox, content, S, closeEditor, () => closeEditor());
+                });
+
+                const verifyBtn = resultBox.querySelector('#pq-verify-btn');
+                verifyBtn.addEventListener('click', async() => {
+                    if (busy || editingLecture || !pendingResult) {
+                        return;
+                    }
+                    busy = true;
+                    [verifyBtn, saveMoodleBtn, editLectureBtn].forEach(btn => { if (btn) { btn.disabled = true; } });
+                    const status = resultBox.querySelector('#pq-refine-status');
+                    status.innerHTML = `<div class="alert alert-info py-2 mb-0 pdfquiz-progress">
+                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                        <span>${escapeHtml(S.verify_running)}</span></div>`;
+                    let notice = '';
+                    try {
+                        const fd = new FormData();
+                        fd.append('sesskey', cfg.sesskey);
+                        fd.append('courseid', String(cfg.courseid));
+                        fd.append('extractedtext', pendingResult.extractedtext);
+                        fd.append('content', JSON.stringify(pendingResult.content));
+                        if (modelEl.value.trim()) {
+                            fd.append('model', modelEl.value.trim());
+                        }
+                        const apiKey = apiKeyEl ? apiKeyEl.value.trim() : '';
+                        if (apiKey) {
+                            fd.append('apikey', apiKey);
+                        }
+                        const resp = await fetch(cfg.verifyUrl, {method: 'POST', credentials: 'same-origin', body: fd});
+                        const verified = await resp.json();
+                        if (!resp.ok || verified.error || verified.exception) {
+                            throw new Error(verified.error || verified.message || ('HTTP ' + resp.status));
+                        }
+                        pendingResult.content = verified.content;
+                        notice = S.verify_done.replace('{$a}', verified.processing_time_seconds || 0);
+                        busy = false;
+                        renderPreview(pendingResult, notice);
+                    } catch (err) {
+                        busy = false;
+                        [verifyBtn, saveMoodleBtn, editLectureBtn].forEach(btn => { if (btn) { btn.disabled = false; } });
+                        status.innerHTML = `<div class="alert alert-danger py-2 mb-0">${escapeHtml(S.verify_failed)} ${escapeHtml((err && err.message) || '')}</div>`;
+                    }
                 });
 
                 const refineInput = resultBox.querySelector('#pq-refine-input');
