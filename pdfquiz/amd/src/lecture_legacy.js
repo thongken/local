@@ -70,7 +70,7 @@ define(['local_pdfquiz/lecture_practice'], function(Practice) {
     }
 
     return {
-        init: async ({readmore, selector, progress, report}) => {
+        init: async ({readmore, selector, progress, report, adaptive}) => {
             const area = selector ? document.querySelector(selector) : document;
             if (!area) {
                 return;
@@ -83,7 +83,7 @@ define(['local_pdfquiz/lecture_practice'], function(Practice) {
             if (report) {
                 await Practice.addReportLink(area, report);
             }
-            await Practice.enhance(area, {progress});
+            await Practice.enhance(area, {progress, adaptive});
         },
     };
 });

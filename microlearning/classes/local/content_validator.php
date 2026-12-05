@@ -61,6 +61,17 @@ class content_validator {
                 $ca = $q['correct_answer'] ?? null;
                 if (!self::s($ca) || !isset($seen[trim($ca)])) { $e[] = "$p.correct_answer"; }
                 if (!self::s($q['explanation'] ?? null)) { $e[] = "$p.explanation"; }
+                if (isset($q['bloom_level']) && trim((string)$q['bloom_level']) !== '') {
+                    $validbloom = ['remember', 'understand', 'apply', 'analyze', 'evaluate', 'create'];
+                    if (!in_array(strtolower(trim((string)$q['bloom_level'])), $validbloom, true)) {
+                        $e[] = "$p.bloom_level";
+                    }
+                }
+                if (isset($q['skill_id']) && trim((string)$q['skill_id']) !== '') {
+                    if (!preg_match('/^S[1-9]$/i', trim((string)$q['skill_id']))) {
+                        $e[] = "$p.skill_id";
+                    }
+                }
             }
         }
         return $e;

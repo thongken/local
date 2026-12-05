@@ -38,14 +38,22 @@ class lecture_practice extends external_api {
             $html = $DB->get_field('page', 'content', ['id' => $cm->instance], MUST_EXIST);
             $questions = practice_questions::from_html($html);
         } else {
-            $table = practice_progress::PERSONAL_TABLES[$source] ?? null;
+            $isquiz = isset(practice_progress::PERSONAL_QUIZ_TABLES[$source]);
+            $table = $isquiz
+                ? practice_progress::PERSONAL_QUIZ_TABLES[$source]
+                : (practice_progress::PERSONAL_TABLES[$source] ?? null);
             if (!$table || !$DB->get_manager()->table_exists($table)) {
                 throw new \invalid_parameter_exception('Unknown lecture source');
             }
             $context = \context_system::instance();
             self::validate_context($context);
-            require_capability($source === 'pdf' ? 'local/pdfquiz:use' : 'local/microlearning:use', $context);
-            $content = $DB->get_field($table, 'content', ['id' => $itemid, 'userid' => $USER->id, 'outputtype' => 'lecture']);
+            $ispdf = in_array($source, ['pdf', 'pdfquiz'], true);
+            require_capability($ispdf ? 'local/pdfquiz:use' : 'local/microlearning:use', $context);
+            $content = $DB->get_field($table, 'content', [
+                'id' => $itemid,
+                'userid' => $USER->id,
+                'outputtype' => $isquiz ? 'quiz' : 'lecture',
+            ]);
             if ($content === false) {
                 throw new \moodle_exception('noaccess', 'local_pdfquiz');
             }

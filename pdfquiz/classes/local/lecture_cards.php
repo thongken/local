@@ -70,6 +70,7 @@ class lecture_cards {
             'summarypoints' => $summarypoints,
             'hassummary' => $summarytext !== '' || $summarypoints,
             'hassummarypoints' => (bool)$summarypoints,
+            'assessmentsummary' => assessment_framework::render_assessment_summary($content),
         ]);
     }
 
@@ -94,6 +95,46 @@ class lecture_cards {
             }
             if ($segment !== null) {
                 $entry['slot'] = "$segment-$index";
+                $bloom = assessment_framework::normalize_bloom($value['bloom_level'] ?? '');
+                $skill = assessment_framework::normalize_skill($value['skill_id'] ?? '');
+                $quality = is_array($value['quality'] ?? null) ? $value['quality'] : null;
+                $entry['bloom_level'] = $bloom;
+                $entry['skill_id'] = $skill;
+                $entry['bloom_label'] = assessment_framework::bloom_badge_text($bloom);
+                $entry['skill_label'] = assessment_framework::skill_badge_text($skill);
+                $entry['quality_score'] = $quality !== null ? (string)(int)($quality['score'] ?? 0) : '';
+                $entry['quality_passed'] = $quality !== null ? (!empty($quality['passed']) ? '1' : '0') : '';
+                $entry['quality_tier'] = $quality !== null ? (string)($quality['tier'] ?? 'rule_checked') : '';
+                $entry['quality_label'] = '';
+                $entry['quality_class'] = '';
+                if ($quality !== null) {
+                    $qscore = (int)($quality['score'] ?? 0);
+                    $qpassed = !empty($quality['passed']);
+                    $qtier = (string)($quality['tier'] ?? 'rule_checked');
+                    if ($qtier === 'ai_verified') {
+                        $checks = is_array($quality['checks'] ?? null) ? $quality['checks'] : [];
+                        $hasissues = is_array($quality['issues'] ?? null) && !empty($quality['issues']);
+                        $hasminorwarn = $qpassed && (in_array(false, $checks, true) || $hasissues || (!$checks && $qscore < 90));
+                        $base = !$qpassed
+                            ? (!empty($quality['insufficient_source_context']) ? "⚠ Thiếu nguồn {$qscore}%" : "⚠ Cần duyệt {$qscore}%")
+                            : ($hasminorwarn ? "✓ Đạt cốt lõi {$qscore}% · còn cảnh báo" : "✓ AI rà soát {$qscore}%");
+                        $entry['quality_label'] = $base . (!empty($quality['repaired']) ? ' · Đã tự sửa' : '');
+                        $entry['quality_class'] = !$qpassed
+                            ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle'
+                            : ($hasminorwarn
+                                ? 'bg-info-subtle text-info-emphasis border border-info-subtle'
+                                : 'bg-success-subtle text-success border border-success-subtle');
+                    } else if ($qtier === 'edited_unverified') {
+                        $entry['quality_label'] = '✎ Đã sửa thủ công';
+                        $entry['quality_class'] = 'bg-info-subtle text-info-emphasis border border-info-subtle';
+                    } else {
+                        $entry['quality_label'] = $qpassed ? 'Kiểm tra cấu trúc' : '⚠ Lỗi cấu trúc';
+                        $entry['quality_class'] = $qpassed
+                            ? 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle'
+                            : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle';
+                    }
+                }
+                $entry['hasbadges'] = $entry['bloom_label'] !== '' || $entry['skill_label'] !== '' || $entry['quality_label'] !== '';
                 $entry['options'] = [];
                 $options = $value['options'] ?? [];
                 $reasons = $value['option_explanations'] ?? [];
@@ -128,6 +169,12 @@ class lecture_cards {
         $options = [];
         if ($questions && practice_progress::can_answer_course($context)) {
             $options['progress'] = practice_progress::configuration('course', $cmid, $questions);
+            $options['adaptive'] = [
+                'url' => (new \moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
+                'sesskey' => sesskey(),
+                'source' => 'course',
+                'itemid' => $cmid,
+            ];
         }
         if ($questions && has_capability(practice_progress::REPORT_CAPABILITY, $context)) {
             $options['report'] = (new \moodle_url('/local/pdfquiz/lecture_progress.php', ['id' => $cmid]))->out(false);

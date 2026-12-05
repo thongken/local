@@ -6,6 +6,7 @@ import { fullTranscript, groupParts } from './segmenter.js';
 import { planQuizParts } from './quizplan.js';
 import { generateQuiz } from './gemini.js';
 import { generateLecture } from './lecture.js';
+import { createAssessmentSelector, renderAssessmentSummaryNode, renderQuestionBadgesNode } from './assessment_ui.js';
 import { callAjax } from './ajax.js';
 import { confirmDownload, onReadyEvent } from './modelmanager.js';
 import { ProgressView } from './progress.js';
@@ -50,7 +51,7 @@ class CourseQuiz {
     this.title = el('input', {id: 'ml-quiz-title', class: 'form-control', type: 'text', maxlength: 255,
       placeholder: this.isLecture ? 'Ví dụ: Bài 1 — Nhập môn' : 'Ví dụ: Trắc nghiệm — Bài 1'});
     this.count = el('input', {id: 'ml-quiz-count', class: 'form-control', type: 'number', min: 1, max: 30, value: 10});
-    this.apiKey = el('input', {id: 'ml-quiz-key', class: 'form-control', type: 'password', autocomplete: 'off', value: this.key.get()});
+    this.apiKey = el('input', {id: 'ml-quiz-key', class: 'form-control', type: 'password', autocomplete: 'new-password', value: this.key.get()});
     this.remember = el('input', {id: 'ml-quiz-remember', type: 'checkbox', class: 'form-check-input', checked: this.key.isRemembered()});
     this.note = el('textarea', {id: 'ml-quiz-note', class: 'form-control', rows: 3, placeholder: S.feedbackPlaceholder});
     const persist = () => this.key.set(this.apiKey.value, this.remember.checked);
@@ -63,12 +64,16 @@ class CourseQuiz {
     this.cancel = button('Hủy xử lý', () => this.controller?.abort(), 'outline-secondary');
     this.cancel.classList.add('d-none');
     const sourceCard = this.opts.kind === 'audio' ? this.audioCard() : this.recordCard();
+    this.assessmentSelector = createAssessmentSelector('ml-course-assess');
     this.form = el('form', {}, [
       sourceCard,
       this.isLecture ? card('2. Thiết lập bài giảng', [field('Tên bài giảng', this.title)])
         : card('2. Thiết lập bài trắc nghiệm', [field('Tên bài trắc nghiệm', this.title), field('Số câu hỏi (1–30)', this.count)]),
-      card('3. Ghi chú cho AI (tuỳ chọn)', [field(this.isLecture ? 'Yêu cầu thêm'
-        : 'Yêu cầu thêm (ví dụ: câu hỏi khó hơn, tập trung vào phần X)', this.note)]),
+      card('3. Khung đánh giá CodeLit (09 kỹ năng × 06 bậc Bloom) & Ghi chú AI', [
+        this.assessmentSelector.node,
+        field(this.isLecture ? 'Yêu cầu thêm'
+          : 'Yêu cầu thêm (ví dụ: câu hỏi khó hơn, tập trung vào phần X)', this.note),
+      ]),
       card('4. Kết nối AI', [field(S.apiKeyLabel, this.apiKey), el('p', {class: 'form-text'}, S.apiKeyHelp),
         el('div', {class: 'form-check mb-2'}, [this.remember,
           el('label', {class: 'form-check-label', for: this.remember.id}, S.rememberKey)])]),
@@ -288,6 +293,10 @@ class CourseQuiz {
   lock(value) {
     const locked = value || !!this.quizDraft || !!this.created;
     this.form.querySelectorAll('input,select,textarea,button').forEach(input => { input.disabled = locked; });
+    if (!value && this.quizDraft && !this.created) {
+      if (this.note) this.note.disabled = false;
+      this.assessmentSelector?.node?.querySelectorAll('input,select').forEach(input => { input.disabled = false; });
+    }
     this.cancel.disabled = false;
     this.cancel.classList.toggle('d-none', !value);
   }
@@ -405,8 +414,10 @@ class CourseQuiz {
       this.progress.setStep(this.isLecture ? 'Đang soạn bài giảng bằng Gemini' : S.stepGemini);
       const geminiStartedAt = performance.now();
       const generate = this.isLecture ? generateLecture : generateQuiz;
+      const assessmentConfig = this.assessmentSelector ? this.assessmentSelector.read() : null;
       const generated = await generate({apiKey, model: DEFAULT_GEMINI_MODEL,
-        parts: this.parts, questionCount: this.questionCount, feedback: this.note.value.trim(), signal,
+        parts: this.parts, questionCount: this.questionCount, feedback: this.note.value.trim(), assessmentConfig, signal,
+        onStage: label => this.progress.setStep(label),
         onRetry: attempt => this.progress.setStep(`Đang ${this.isLecture ? 'soạn bài giảng' : 'tạo câu hỏi'} (thử lại lần ${attempt})`)});
       this.geminiElapsedMs = performance.now() - geminiStartedAt;
       
@@ -467,6 +478,7 @@ class CourseQuiz {
     const segments = draft.segments.map(seg => card(`Phần ${seg.segment_index} (${seg.start_time}–${seg.end_time})`, [
       el('p', {}, seg.segment_summary),
       el('ol', {class: 'ps-3'}, seg.quiz.map(q => el('li', {class: 'mb-3'}, [
+        renderQuestionBadgesNode(q),
         el('p', {class: 'fw-semibold mb-1'}, q.question),
         el('ul', {class: 'list-unstyled mb-1'}, q.options.map(opt => el('li', {
           class: opt === q.correct_answer ? 'text-success fw-semibold' : '',
@@ -481,7 +493,7 @@ class CourseQuiz {
     this.startOverBtn = button('Làm lại từ đầu', () => this.resetAll(), 'outline-danger');
     const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn]);
 
-    mount(this.result, [summary, ...segments, actions]);
+    mount(this.result, [renderAssessmentSummaryNode(draft), summary, ...segments, actions]);
     this.result.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
@@ -512,6 +524,7 @@ class CourseQuiz {
         ]))));
       if (Array.isArray(segment.quiz) && segment.quiz.length) children.push(el('h4', {class: 'h6'}, 'Câu hỏi ôn tập'),
         el('ol', {class: 'ps-3'}, segment.quiz.map(question => el('li', {class: 'mb-2'}, [
+          renderQuestionBadgesNode(question),
           el('p', {class: 'fw-semibold'}, question.question),
           el('ol', {type: 'A', class: 'mb-2'}, (Array.isArray(question.options) ? question.options : []).map(option => el('li', {
             class: option === question.correct_answer ? 'text-success fw-semibold' : '',
@@ -532,7 +545,8 @@ class CourseQuiz {
     const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [
       this.editLectureBtn, this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn,
     ]);
-    mount(this.result, [notice ? el('p', {class: 'alert alert-success'}, notice) : null, actions, summary, ...segments]);
+    mount(this.result, [notice ? el('p', {class: 'alert alert-success'}, notice) : null, actions,
+      renderAssessmentSummaryNode(draft), summary, ...segments]);
     actions.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
@@ -570,8 +584,10 @@ class CourseQuiz {
     try {
       this.progress.setStep(this.isLecture ? 'Đang soạn bài giảng bằng Gemini' : S.stepGemini);
       const generate = this.isLecture ? generateLecture : generateQuiz;
+      const assessmentConfig = this.assessmentSelector ? this.assessmentSelector.read() : null;
       const generated = await generate({apiKey: this.apiKey.value.trim(), model: DEFAULT_GEMINI_MODEL,
-        parts: this.parts, questionCount: this.questionCount, previous, feedback, signal,
+        parts: this.parts, questionCount: this.questionCount, previous, feedback, assessmentConfig, signal,
+        onStage: label => this.progress.setStep(label),
         onRetry: attempt => this.progress.setStep(`Đang ${this.isLecture ? 'soạn bài giảng' : 'tạo câu hỏi'} (thử lại lần ${attempt})`)});
       signal.throwIfAborted();
       this.quizDraft = generated.content;

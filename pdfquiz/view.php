@@ -1,6 +1,7 @@
 <?php
 require_once(__DIR__ . '/../../config.php');
 
+use local_pdfquiz\local\assessment_framework;
 use local_pdfquiz\local\lecture_cards;
 use local_pdfquiz\local\practice_progress;
 use local_pdfquiz\local\practice_questions;
@@ -34,7 +35,31 @@ if ($cards !== '') {
     lecture_cards::require_assets($cards, [
         'selector' => '#pdfquiz-personal-lecture',
         'progress' => practice_progress::configuration('pdf', $id, $questions),
+        'adaptive' => [
+            'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
+            'sesskey' => sesskey(),
+            'source' => 'pdf',
+            'itemid' => $id,
+        ],
     ]);
+} else if (!$islecture) {
+    $quizquestions = practice_questions::from_content($content);
+    if ($quizquestions) {
+        $practiceopts = [
+            'selector' => '#pdfquiz-personal-quiz',
+            'readmore' => get_string('lecturelegacyreadmore', 'local_pdfquiz'),
+        ];
+        if ($isowner) {
+            $practiceopts['progress'] = practice_progress::configuration('pdfquiz', $id, $quizquestions);
+            $practiceopts['adaptive'] = [
+                'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
+                'sesskey' => sesskey(),
+                'source' => 'pdfquiz',
+                'itemid' => $id,
+            ];
+        }
+        $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [$practiceopts]);
+    }
 }
 echo $OUTPUT->header();
 
@@ -60,6 +85,7 @@ echo html_writer::link($historyurl,
     get_string('history', 'local_pdfquiz'), ['class' => 'btn btn-secondary mb-3']);
 
 $sum = $content['summary'] ?? [];
+echo assessment_framework::render_assessment_summary($content);
 echo html_writer::tag('h3', get_string('summary', 'local_pdfquiz'));
 echo html_writer::tag('p', s($sum['short_summary'] ?? ''));
 if (!empty($sum['main_points']) && is_array($sum['main_points'])) {
@@ -71,6 +97,7 @@ if (!empty($sum['main_points']) && is_array($sum['main_points'])) {
     echo html_writer::end_tag('ul');
 }
 
+echo html_writer::start_div('', ['id' => 'pdfquiz-personal-quiz']);
 foreach (($content['segments'] ?? []) as $i => $seg) {
     echo html_writer::start_div('card mb-3');
     echo html_writer::start_div('card-body');
@@ -83,21 +110,41 @@ foreach (($content['segments'] ?? []) as $i => $seg) {
     }
     echo html_writer::tag('h4', s($segtitle));
     echo html_writer::tag('p', s($seg['segment_summary'] ?? ''));
+    echo html_writer::start_div('pq-practice-quiz-list');
     foreach (($seg['quiz'] ?? []) as $j => $q) {
-        echo html_writer::tag('h6', s(($j + 1) . '. ' . ($q['question'] ?? '')), ['class' => 'mt-3']);
-        echo html_writer::start_tag('ol', ['type' => 'A']);
-        foreach (($q['options'] ?? []) as $o) {
-            echo html_writer::tag('li', s((string)$o));
+        $bloom = assessment_framework::normalize_bloom($q['bloom_level'] ?? '');
+        $skill = assessment_framework::normalize_skill($q['skill_id'] ?? '');
+        $qual = is_array($q['quality'] ?? null) ? $q['quality'] : null;
+        $attrs = [
+            'class' => 'pq-quiz-item border rounded p-3 mb-3',
+            'data-practice-slot' => "$i-$j",
+            'data-bloom' => $bloom,
+            'data-skill' => $skill,
+        ];
+        if ($qual !== null) {
+            $attrs['data-quality-score'] = (string)(int)($qual['score'] ?? 0);
+            $attrs['data-quality-passed'] = !empty($qual['passed']) ? '1' : '0';
+            $attrs['data-quality-tier'] = (string)($qual['tier'] ?? 'rule_checked');
         }
-        echo html_writer::end_tag('ol');
+        echo html_writer::start_div($attrs['class'], $attrs);
+        echo assessment_framework::render_question_badges($q);
+        echo html_writer::tag('p', s(($j + 1) . '. ' . ($q['question'] ?? '')), ['class' => 'fw-semibold mb-1']);
+        $reasons = is_array($q['option_explanations'] ?? null) ? array_values($q['option_explanations']) : [];
+        echo html_writer::start_tag('ul', ['class' => 'mb-1']);
+        foreach (($q['options'] ?? []) as $k => $o) {
+            echo html_writer::tag('li', s((string)$o), ['data-practice-feedback' => (string)($reasons[$k] ?? '')]);
+        }
+        echo html_writer::end_tag('ul');
         echo html_writer::tag('details',
             html_writer::tag('summary', get_string('showanswer', 'local_pdfquiz'))
-            . html_writer::tag('p', html_writer::tag('strong', get_string('answer', 'local_pdfquiz') . ': ')
-                . s($q['correct_answer'] ?? ''))
+            . html_writer::tag('p', s($q['correct_answer'] ?? ''), ['class' => 'mb-1'])
             . html_writer::tag('p', s($q['explanation'] ?? '')));
+        echo html_writer::end_div();
     }
+    echo html_writer::end_div();
     echo html_writer::end_div() . html_writer::end_div();
 }
+echo html_writer::end_div();
 
 if ($isowner) {
     echo html_writer::tag('details',

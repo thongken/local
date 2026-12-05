@@ -41,6 +41,9 @@ if (!is_array($currentcontent)) {
     throw new invalid_parameter_exception('Invalid current content JSON.');
 }
 
+// Release Moodle session lock before the long AI HTTP call so other tabs stay responsive.
+\core\session\manager::write_close();
+
 $refined = pdf_client::refine_pdf($extractedtext, $currentcontent, $feedback, $count, [
     'api_key' => $apikey,
     'model' => $model,

@@ -1,4 +1,5 @@
 import {el} from './dom.js';
+import {renderQuestionBadgesNode} from './assessment_ui.js';
 
 const text = value => typeof value === 'string' ? value : '';
 const paragraph = value => el('p', {class: 'ml-lecture-text'}, text(value));
@@ -42,7 +43,11 @@ export function lectureCards(lecture, renderPractice) {
       const items = questions.map((question, questionIndex) => {
         if (!text(question?.question)) return null;
         const control = renderPractice?.(question, `${segmentIndex}-${questionIndex}`);
-        return el('li', {class: 'mb-2'}, control || [
+        if (control) {
+          return el('li', {class: 'mb-3'}, control);
+        }
+        return el('li', {class: 'mb-2'}, [
+          renderQuestionBadgesNode(question),
           paragraph(question.question),
           Array.isArray(question.options) ? bulletList(question.options) : null,
           details('Xem đáp án', [paragraph(question.correct_answer), paragraph(question.explanation)]),

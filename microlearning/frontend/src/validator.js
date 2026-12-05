@@ -1,4 +1,5 @@
 import { LIMITS } from './config.js';
+import { normalizeBloom, normalizeSkill } from './assessment_framework.js';
 
 export function validateContent(c, expectedSegments = null) {
   const e = [];
@@ -26,6 +27,13 @@ export function validateContent(c, expectedSegments = null) {
       if (new Set(q.options.map((x) => x.trim())).size !== 4) e.push(`${u}.options bị trùng`);
       if (!isStr(q.correct_answer) || !q.options.some((o) => o.trim() === q.correct_answer.trim())) e.push(`${u}.correct_answer không khớp lựa chọn nào`);
       if (!isStr(q.explanation)) e.push(`${u}.explanation trống`);
+      // Optional backward-compatible cognitive tags.
+      if (q.bloom_level !== undefined && q.bloom_level !== null && String(q.bloom_level).trim() !== '' && !normalizeBloom(q.bloom_level)) {
+        e.push(`${u}.bloom_level không hợp lệ`);
+      }
+      if (q.skill_id !== undefined && q.skill_id !== null && String(q.skill_id).trim() !== '' && !normalizeSkill(q.skill_id)) {
+        e.push(`${u}.skill_id không hợp lệ`);
+      }
     });
   });
   return e;

@@ -27,3 +27,22 @@
     white-space: pre-line;
     overflow-wrap: anywhere;
 }
+.pq-badge-bloom {
+    font-weight: 600;
+    color: #fff !important;
+}
+.pq-bloom-remember { background-color: #64748b !important; }
+.pq-bloom-understand { background-color: #2563eb !important; }
+.pq-bloom-apply { background-color: #0d9488 !important; }
+.pq-bloom-analyze { background-color: #d97706 !important; }
+.pq-bloom-evaluate { background-color: #9333ea !important; }
+.pq-bloom-create { background-color: #dc2626 !important; }
+.pq-badge-skill {
+    background-color: #eef2ff !important;
+    color: #3730a3 !important;
+    border: 1px solid #c7d2fe;
+    font-weight: 500;
+}
+.pq-competency-panel .progress {
+    background-color: #e9ecef;
+}

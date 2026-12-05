@@ -56,7 +56,13 @@ test('401 không thử lại và thông báo không chứa khóa', async () => {
   assert.equal(calls.length, 1);
 });
 test('429 được thử lại', async () => {
-  const { calls, p } = run([fail(429), ok(good())]); await p; assert.equal(calls.length, 2);
+  const limited = fail(429);
+  limited.headers = new Headers({'Retry-After': '4'});
+  const delays = [];
+  const { calls, p } = run([limited, ok(good())], {sleep: async delay => delays.push(delay)});
+  await p;
+  assert.equal(calls.length, 2);
+  assert.deepEqual(delays, [4000]);
 });
 test('finishReason MAX_TOKENS bị coi là lỗi có thể thử lại', async () => {
   const cut = ok(good()); const orig = cut.json;

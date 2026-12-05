@@ -7,6 +7,7 @@ import { fullTranscript, groupParts } from './segmenter.js';
 import { generateQuiz, GeminiError } from './gemini.js';
 import { generateLecture } from './lecture.js';
 import { lectureCards } from './lecture_cards.js';
+import { createAssessmentSelector, renderAssessmentSummaryNode, renderQuestionBadgesNode } from './assessment_ui.js';
 import { validateContent } from './validator.js';
 import { confirmDownload, onReadyEvent } from './modelmanager.js';
 import { ProgressView } from './progress.js';
@@ -41,7 +42,7 @@ class App {
   render() {
     clear(this.root);
     const persistKey = () => this.keystore.set(this.apiKeyInput.value, this.rememberBox.checked);
-    this.apiKeyInput = el('input', { type: 'password', class: 'form-control', id: 'ml-key',
+    this.apiKeyInput = el('input', { type: 'password', class: 'form-control', id: 'ml-key', autocomplete: 'new-password',
       placeholder: S.apiKeyPlaceholder, value: this.keystore.get(), oninput: persistKey });
     this.rememberBox = el('input', { type: 'checkbox', class: 'form-check-input', id: 'ml-remember',
       checked: this.keystore.isRemembered(), onchange: persistKey });
@@ -68,6 +69,8 @@ class App {
       el('label', { class: 'form-label fw-bold', for: 'ml-title' }, S.titleLabel), this.titleInput,
     ]));
 
+    this.assessmentSelector = createAssessmentSelector('ml-app-assess');
+
     const advanced = el('details', { class: 'mb-3' }, [
       el('summary', {}, S.advanced),
       el('div', { class: 'mt-2' }, [el('label', { class: 'form-label' }, S.modelLabel), this.modelSelect]),
@@ -77,7 +80,7 @@ class App {
       this.isLecture ? S.lectureProcess : S.processBtn);
     this.cancelBtn = el('button', { class: 'btn btn-outline-secondary ms-2 d-none', onclick: () => this.onCancel() }, S.cancelBtn);
 
-    mount(this.root, [keyCard, sourceCard, titleCard, advanced,
+    mount(this.root, [keyCard, sourceCard, titleCard, this.assessmentSelector.node, advanced,
       el('div', {}, [this.processBtn, this.cancelBtn]), this.errorHost, this.progressHost, this.resultHost]);
   }
 
@@ -251,9 +254,11 @@ class App {
     const step = this.isLecture ? S.stepLecture : S.stepGemini;
     const generate = this.isLecture ? generateLecture : generateQuiz;
     this.progress.setStep(step);
+    const assessmentConfig = this.assessmentSelector ? this.assessmentSelector.read() : null;
     const { content, usage } = await generate({
-      apiKey, model: this.geminiModel, parts: this.state.parts, previous, feedback,
+      apiKey, model: this.geminiModel, parts: this.state.parts, previous, feedback, assessmentConfig,
       signal: this.controller && this.controller.signal,
+      onStage: (label) => this.progress.setStep(label),
       onRetry: (n) => this.progress.setStep(`${step} (thử lại lần ${n})`),
     });
     this.controller?.signal.throwIfAborted();
@@ -276,14 +281,15 @@ class App {
       const heading = el('h2', {class: 'h4 mb-3', tabindex: '-1'}, this.state.title);
       const status = el('div', {class: 'mt-2', role: 'status'});
       const args = {
-        kind: this.kind, title: this.state.title, transcript: '', content: JSON.stringify(c),
+        kind: this.kind, title: this.state.title, transcript: this.state.transcript || '', content: JSON.stringify(c),
         durationsec: Math.max(1, this.state.durationSec), outputtype: 'lecture',
       };
       const saveBtn = el('button', {type: 'button', class: 'btn btn-success'}, S.saveBtn);
       const saveDraft = this.bindLectureSave(args, saveBtn, status);
       const renderPractice = await this.practiceModule?.renderer({source: 'audio', saveDraft});
       const hint = renderPractice ? el('div', {class: 'form-text'}, this.practiceDraftHelp) : null;
-      mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, hint, status]), ...lectureCards(c, renderPractice)]);
+      mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, hint, status]),
+        renderAssessmentSummaryNode(c), ...lectureCards(c, renderPractice)]);
       heading.focus();
       return;
     }
@@ -297,14 +303,19 @@ class App {
     mount(this.resultHost, [
       el('h3', {}, S.done),
       el('p', { class: 'text-muted' }, this.sttTimingLine()),
+      renderAssessmentSummaryNode(c),
       el('p', {}, c.summary.short_summary),
       el('ul', {}, c.summary.main_points.map((p) => el('li', {}, p))),
       ...c.segments.map((seg, i) => el('div', { class: 'card mb-2' }, el('div', { class: 'card-body' }, [
         el('h5', {}, `Phần ${i + 1} (${seg.start_time} - ${seg.end_time})`),
         el('p', {}, seg.segment_summary),
-        ...seg.quiz.map((q, j) => el('div', { class: 'mb-2' }, [
+        ...seg.quiz.map((q, j) => el('div', { class: 'border rounded p-2 mb-2' }, [
+          renderQuestionBadgesNode(q),
           el('strong', {}, `${j + 1}. ${q.question}`),
-          el('ul', {}, q.options.map((o) => el('li', {}, o))),
+          el('ul', { class: 'mb-1 mt-1' }, q.options.map((o) => el('li', {
+            class: o === q.correct_answer ? 'text-success fw-semibold' : '',
+          }, (o === q.correct_answer ? '✓ ' : '') + o))),
+          el('p', { class: 'text-muted small mb-0' }, 'Giải thích: ' + (q.explanation || '')),
         ])),
       ]))),
       el('div', { class: 'mb-2' }, [retryBtn]),
@@ -383,8 +394,18 @@ class App {
 
 export async function init(root, opts) {
   if (opts.kind === 'savedlecture') {
-    const renderPractice = await opts.practiceModule?.renderer({progress: opts.practiceProgress});
-    mount(root, lectureCards(JSON.parse(root.dataset.lecture), renderPractice));
+    const lecture = JSON.parse(root.dataset.lecture);
+    const renderPractice = await opts.practiceModule?.renderer({
+      progress: opts.practiceProgress,
+      adaptive: opts.adaptiveConfig || null,
+    });
+    mount(root, [renderAssessmentSummaryNode(lecture), ...lectureCards(lecture, renderPractice)]);
+    if (opts.practiceModule?.mountProfile) {
+      await opts.practiceModule.mountProfile(root, {
+        progress: opts.practiceProgress,
+        adaptive: opts.adaptiveConfig || null,
+      });
+    }
     return;
   }
   new App(root, opts);

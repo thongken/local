@@ -3,6 +3,7 @@ require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/enrollib.php');
 require_once($CFG->libdir . '/grouplib.php');
 
+use local_pdfquiz\local\assessment_framework;
 use local_pdfquiz\local\content_validator;
 use local_pdfquiz\local\visibility;
 
@@ -51,14 +52,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $rawopts = (isset($qi['o']) && is_array($qi['o'])) ? array_values($qi['o']) : [];
             $opts = array_map(static fn($o) => trim(clean_param((string)$o, PARAM_TEXT)), $rawopts);
             $correctidx = isset($qi['c']) ? clean_param((string)$qi['c'], PARAM_INT) : 0;
-            $new['segments'][$i]['quiz'][$j] = [
+            $existingq = is_array($new['segments'][$i]['quiz'][$j] ?? null) ? $new['segments'][$i]['quiz'][$j] : [];
+            $updatedq = array_merge($existingq, [
                 'question' => trim(clean_param((string)($qi['t'] ?? ''), PARAM_TEXT)),
                 'options' => $opts,
                 'correct_answer' => $opts[$correctidx] ?? '',
                 'explanation' => trim(clean_param((string)($qi['e'] ?? ''), PARAM_TEXT)),
-            ];
+            ]);
+            $new['segments'][$i]['quiz'][$j] = assessment_framework::invalidate_quality_on_edit($existingq, $updatedq);
         }
     }
+    assessment_framework::refresh_summary_after_edit($new);
 
     if ($vis === visibility::GROUP) {
         $g = $DB->get_record('groups', ['id' => $groupid], 'id, courseid');

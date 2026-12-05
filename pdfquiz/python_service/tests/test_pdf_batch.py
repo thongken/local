@@ -51,7 +51,9 @@ class PdfBatchTest(unittest.TestCase):
             self.assertLess(source.index("First source page two"), source.index("Second source page one"))
 
     @patch.object(server, "generate_exercises", return_value={"exercises": []})
-    @patch.object(server, "generate_lecture_quiz", return_value={"questions": [QUESTION]})
+    @patch.object(server, "generate_lecture_quiz", return_value={"questions": [QUESTION, {
+        **QUESTION, "question": "Which option matches the lesson?",
+    }]})
     @patch.object(server, "generate_lesson", return_value={"title": "Section", "teaching_text": "Content"})
     def test_lecture_covers_both_sources_with_aligned_option_feedback(self, lesson, _quiz, _exercise):
         response = self.post([("file", self.first), ("file_1", self.last)], file_count=2, output_type="lecture")
@@ -72,3 +74,16 @@ class PdfBatchTest(unittest.TestCase):
         self.assertEqual(self.post(
             [("file", self.first), ("file_1", self.last)], file_count=2, max_pages=2
         ).status_code, 400)
+
+    @patch.object(server, "generate_summary", return_value={"short_summary": "One source"})
+    @patch.object(server, "generate_quiz")
+    def test_fills_missing_questions_and_rejects_invalid_answer(self, quiz, _summary):
+        quiz.side_effect = [
+            {"questions": [QUESTION, {**QUESTION, "question": "Invalid answer", "correct_answer": "unknown"}]},
+            {"questions": [{**QUESTION, "question": "Which statement matches the second part?"}]},
+        ]
+        response = self.post([("file", self.first)], num_questions=2)
+        self.assertEqual(response.status_code, 200, response.text)
+        questions = [q for segment in response.json()["content"]["segments"] for q in segment["quiz"]]
+        self.assertEqual(len(questions), 2)
+        self.assertEqual([call.kwargs["num_questions"] for call in quiz.call_args_list], [2, 1])

@@ -24,6 +24,7 @@ from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 import pymupdf as fitz
 from starlette.datastructures import UploadFile as MultipartFile
@@ -36,15 +37,26 @@ from src.extractors.pdf_parser import HAS_TESSERACT, extract_pages, get_pdf_meta
 from src.core.classifier import PageType, classify_document, get_routing_summary
 from src.core.text_chunking import chunk_pages_text
 from src.core.vision_cv import preprocess_for_vision
+from src.core.assessment_framework import (
+    apply_blueprint_defaults,
+    build_blueprint,
+    normalize_bloom,
+    normalize_config,
+    normalize_skill,
+    slice_blueprint,
+    summarize_assessment_meta,
+)
 from src.ai_router import (
     TEXT_MODEL,
     analyze_visual_page,
+    generate_adaptive_quiz,
     generate_quiz,
     generate_lecture_quiz,
     generate_lesson,
     generate_exercises,
     generate_summary,
     refine_summary_and_quiz,
+    verify_and_repair_quiz_batch,
 )
 
 app = FastAPI(title="Process-PDF Service for Moodle local_pdfquiz", version="1.0.0")
@@ -95,9 +107,7 @@ def _normalize_quiz_items(raw_quiz: dict, lecture: bool = False) -> list[dict]:
         if not qtext or len(deduped) != 4:
             continue
         if correct_text not in seen:
-            if lecture:
-                continue
-            correct_text = deduped[0]
+            continue
 
         question = {
             "question": qtext,
@@ -105,12 +115,22 @@ def _normalize_quiz_items(raw_quiz: dict, lecture: bool = False) -> list[dict]:
             "correct_answer": correct_text,
             "explanation": explanation,
         }
-        if lecture:
-            reasons = q.get("option_explanations")
-            if isinstance(reasons, dict):
-                reasons = [reasons.get(key) for key in option_keys]
-            if isinstance(reasons, list) and len(reasons) == len(deduped):
-                question["option_explanations"] = [reason.strip() if isinstance(reason, str) else "" for reason in reasons]
+        bloom = normalize_bloom(q.get("bloom_level", ""))
+        skill = normalize_skill(q.get("skill_id", ""))
+        if bloom:
+            question["bloom_level"] = bloom
+        if skill:
+            question["skill_id"] = skill
+        rationale = str(q.get("cognitive_rationale", "")).strip()
+        if rationale:
+            question["cognitive_rationale"] = rationale
+        reasons = q.get("option_explanations")
+        if isinstance(reasons, dict):
+            reasons = [reasons.get(key) for key in option_keys]
+        if isinstance(reasons, list) and len(reasons) == len(deduped):
+            cleaned_reasons = [reason.strip() if isinstance(reason, str) else "" for reason in reasons]
+            if lecture or any(cleaned_reasons):
+                question["option_explanations"] = cleaned_reasons
         questions_out.append(question)
     return questions_out
 
@@ -123,6 +143,38 @@ def _distribute_questions(total: int, num_buckets: int) -> list[int]:
     base = total // buckets
     rem = total % buckets
     return [base + (1 if i < rem else 0) for i in range(buckets)]
+
+
+def _question_request(message: str, count: int, previous: list[str]) -> str:
+    request = f"Return exactly {count} valid questions in this response."
+    if previous:
+        request += " Do not repeat these questions: " + "; ".join(q[:100] for q in previous[-5:])
+    return f"{request}\n{message}"
+
+
+def _collect_questions(count: int, generate, *, lecture: bool = False) -> list[dict]:
+    """Generate bounded batches and return the requested number of distinct valid questions."""
+    questions = []
+    seen = set()
+    for batch_start in range(0, count, 5):
+        target = min(batch_start + 5, count)
+        for _ in range(2):
+            remaining = target - len(questions)
+            if remaining == 0:
+                break
+            raw = generate(remaining, len(questions), [q["question"] for q in questions])
+            if isinstance(raw, dict) and raw.get("error"):
+                raise HTTPException(status_code=502, detail=f"AI generation failed: {raw['error']}")
+            for question in _normalize_quiz_items(raw, lecture=lecture):
+                key = " ".join(question["question"].casefold().split())
+                if key not in seen and len(questions) < target:
+                    seen.add(key)
+                    questions.append(question)
+        if len(questions) < target:
+            raise HTTPException(status_code=502, detail=(
+                f"AI supplied {len(questions)} of {count} valid distinct questions. Try again or use a longer source."
+            ))
+    return questions
 
 
 def _normalize_exercises(raw: dict) -> list[dict]:
@@ -236,6 +288,10 @@ async def process_pdf_endpoint(
     enable_ocr: int = Form(1),
     output_type: str = Form("quiz"),
     user_message: str = Form(""),
+    assessment_preset: str = Form("balanced"),
+    bloom_levels: str = Form(""),
+    skill_ids: str = Form(""),
+    enable_quality_check: int = Form(0),
 ) -> dict:
     if num_questions < 1 or num_questions > 30:
         raise HTTPException(status_code=400, detail="num_questions must be between 1 and 30.")
@@ -266,6 +322,60 @@ async def process_pdf_endpoint(
             tmp_path = Path(tmp.name)
         source_ends = await _write_pdf_input(files, tmp_path, max_bytes)
         batch = len(files) > 1
+        return await run_in_threadpool(
+            _process_pdf_sync,
+            tmp_path=tmp_path,
+            source_ends=source_ends,
+            batch=batch,
+            first_filename=files[0].filename or "document.pdf",
+            source_count=len(files),
+            num_questions=num_questions,
+            effective_model=effective_model,
+            effective_key=effective_key,
+            page_from=page_from,
+            page_to=page_to,
+            max_pages=max_pages,
+            enable_vision=enable_vision,
+            enable_ocr=enable_ocr,
+            output_type=output_type,
+            user_message=user_message,
+            assessment_preset=assessment_preset,
+            bloom_levels=bloom_levels,
+            skill_ids=skill_ids,
+            enable_quality_check=enable_quality_check,
+            start_time=start_time,
+        )
+    finally:
+        if tmp_path and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _process_pdf_sync(
+    *,
+    tmp_path: Path,
+    source_ends: list[int],
+    batch: bool,
+    first_filename: str,
+    source_count: int,
+    num_questions: int,
+    effective_model: str,
+    effective_key: str,
+    page_from: Optional[int],
+    page_to: Optional[int],
+    max_pages: int,
+    enable_vision: int,
+    enable_ocr: int,
+    output_type: str,
+    user_message: str,
+    assessment_preset: str,
+    bloom_levels: str,
+    skill_ids: str,
+    enable_quality_check: int,
+    start_time: float,
+) -> dict:
 
         metadata = get_pdf_metadata(tmp_path)
         total_doc_pages = int(metadata.get("total_pages", 0))
@@ -405,9 +515,10 @@ async def process_pdf_endpoint(
                 detail="No readable text or visual content could be extracted from this PDF.",
             )
 
+        clean_user_message = (user_message or "").strip()[:1000]
         extracted_text = "\n\n".join(s["text"] for s in segment_inputs)
-        if output_type == "lecture" and user_message.strip():
-            extracted_text = extracted_text + "\n\nTEACHER'S ADDITIONAL REQUEST (follow only when consistent with the source):\n" + user_message.strip()[:1000]
+        if output_type == "lecture" and clean_user_message:
+            extracted_text = extracted_text + "\n\nTEACHER'S ADDITIONAL REQUEST (follow only when consistent with the source):\n" + clean_user_message
 
         # Group segments into at most min(num_questions, 6) balanced buckets so LLM calls stay fast & accurate.
         max_buckets = min(6 if output_type == "lecture" else num_questions, len(segment_inputs))
@@ -428,6 +539,7 @@ async def process_pdf_endpoint(
                            _balanced_text(segment_inputs) if batch else extracted_text,
                            model=effective_model,
                            api_key=effective_key,
+                           user_message=clean_user_message,
                        ))
         if isinstance(raw_summary, dict) and raw_summary.get("error"):
             raise HTTPException(status_code=502, detail=f"AI Summary failed: {raw_summary['error']}")
@@ -454,35 +566,65 @@ async def process_pdf_endpoint(
             summary_points = [short_summary]
 
         # Step 6: Generate lecture exercises and quiz questions for every grouped
-        # segment. Lecture question count is decided by Gemini per segment;
-        # num_questions is only used by the quiz workflow.
+        # segment using the CodeLit (09 Skills x 06 Bloom Levels) Blueprint.
+        assessment_cfg = normalize_config(
+            preset=assessment_preset,
+            bloom_levels=bloom_levels,
+            skill_ids=skill_ids,
+            quality_check=bool(enable_quality_check),
+        )
         plan = (_distribute_questions(num_questions, len(grouped_segments))
                 if output_type != "lecture" else [])
+        global_blueprint = (
+            build_blueprint(num_questions, assessment_cfg)
+            if output_type != "lecture"
+            else build_blueprint(max(2, len(grouped_segments) * 2), assessment_cfg)
+        )
+        blueprint_slices = (
+            slice_blueprint(global_blueprint, plan)
+            if output_type != "lecture"
+            else slice_blueprint(global_blueprint, [2] * len(grouped_segments))
+        )
+        for index, slots in enumerate(blueprint_slices, start=1):
+            for slot in slots:
+                slot["segment_index"] = index
         segments_out: list[dict] = []
         for idx, seg in enumerate(grouped_segments):
             qcount = plan[idx] if idx < len(plan) else 0
+            seg_blueprint = blueprint_slices[idx] if idx < len(blueprint_slices) else []
             if output_type == "lecture":
-                raw_lesson = generate_lesson(seg["text"], model=effective_model, api_key=effective_key)
+                raw_lesson = generate_lesson(
+                    seg["text"],
+                    model=effective_model,
+                    api_key=effective_key,
+                    user_message=clean_user_message,
+                )
+                if isinstance(raw_lesson, dict) and raw_lesson.get("error"):
+                    raise HTTPException(status_code=502, detail=f"AI Lesson failed for section {idx + 1}: {raw_lesson['error']}")
                 lesson = _normalize_lesson(raw_lesson)
                 if not lesson:
                     raise HTTPException(status_code=502, detail=f"AI returned no valid detailed lesson for section {idx + 1}.")
-                raw_quiz = generate_lecture_quiz(seg["text"], model=effective_model, api_key=effective_key)
+                qs = _collect_questions(2, lambda remaining, used, previous: generate_lecture_quiz(
+                    seg["text"], model=effective_model, api_key=effective_key,
+                    blueprint=seg_blueprint[used:used + remaining],
+                    user_message=_question_request(clean_user_message, remaining, previous),
+                ), lecture=True)
             else:
                 lesson = {}
-                raw_quiz = generate_quiz(
-                    seg["text"],
-                    num_questions=qcount,
-                    model=effective_model,
-                    api_key=effective_key,
-                )
-            if isinstance(raw_quiz, dict) and raw_quiz.get("error"):
-                raise HTTPException(status_code=502, detail=f"AI Quiz generation failed: {raw_quiz['error']}")
-            qs = _normalize_quiz_items(raw_quiz, lecture=output_type == "lecture")
-            if output_type != "lecture" and not qs:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"AI returned no valid 4-option questions for segment {idx + 1}. Please retry or try another model.",
-                )
+                qs = _collect_questions(qcount, lambda remaining, used, previous: generate_quiz(
+                    seg["text"], num_questions=remaining, model=effective_model, api_key=effective_key,
+                    blueprint=seg_blueprint[used:used + remaining],
+                    user_message=_question_request(clean_user_message, remaining, previous),
+                ))
+            qs = apply_blueprint_defaults(
+                qs,
+                seg_blueprint,
+                source_ref={
+                    "segment_index": idx + 1,
+                    "page_start": seg["page_start"],
+                    "page_end": seg["page_end"],
+                },
+            )
             seg_sum = f"Nội dung từ trang {seg['page_start']} đến trang {seg['page_end']}."
             if output_type != "lecture" and idx < len(summary_points):
                 seg_sum = summary_points[idx]
@@ -495,7 +637,11 @@ async def process_pdf_endpoint(
             if output_type == "lecture":
                 segment_out["segment_summary"] = lesson["teaching_text"]
                 raw_exercises = generate_exercises(
-                    seg["text"], num_exercises=2, model=effective_model, api_key=effective_key,
+                    seg["text"],
+                    num_exercises=2,
+                    model=effective_model,
+                    api_key=effective_key,
+                    user_message=clean_user_message,
                 )
                 exercises = _normalize_exercises(raw_exercises)
                 if not exercises:
@@ -510,6 +656,27 @@ async def process_pdf_endpoint(
                 segment_out["lesson"] = lesson
                 segment_out["exercises"] = exercises
             segments_out.append(segment_out)
+
+        # Step 6b: Optional Tier-2 AI Quality Verification Gate (1 batched call for all questions).
+        quality_gate_tier = "rule_checked"
+        all_questions = [q for seg in segments_out for q in seg.get("quiz", [])]
+        if assessment_cfg["quality_check"] and all_questions:
+            seg_text_map = {idx + 1: seg["text"] for idx, seg in enumerate(grouped_segments)}
+            verified_qs, quality_gate_tier = verify_and_repair_quiz_batch(
+                source_text=_balanced_text(segment_inputs, limit=36000) if batch else extracted_text,
+                questions=all_questions,
+                model=effective_model,
+                api_key=effective_key,
+                user_message=clean_user_message,
+                segment_texts=seg_text_map,
+            )
+            cursor = 0
+            for seg in segments_out:
+                count_here = len(seg.get("quiz", []))
+                if count_here:
+                    seg["quiz"] = verified_qs[cursor : cursor + count_here]
+                    cursor += count_here
+        assessment_meta = summarize_assessment_meta(segments_out, assessment_cfg, quality_gate_tier, global_blueprint)
 
         covered_pages = set()
         if output_type == "lecture":
@@ -528,8 +695,8 @@ async def process_pdf_endpoint(
 
         elapsed = round(time.time() - start_time, 2)
         return {
-            "file_name": files[0].filename or "document.pdf",
-            "source_count": len(files),
+            "file_name": first_filename,
+            "source_count": source_count,
             "page_count": len(pages_data),
             "total_pdf_pages": total_doc_pages,
             "routing_summary": routing_summary,
@@ -550,15 +717,10 @@ async def process_pdf_endpoint(
                     "page_count": end_p - start_p + 1,
                     "covered_page_count": len(covered_pages) if output_type == "lecture" else None,
                 },
+                "assessment_meta": assessment_meta,
                 "user_message": (user_message or "").strip()[:1000],
             },
         }
-    finally:
-        if tmp_path and tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
 
 
 async def _write_pdf_input(files: list[MultipartFile], path: Path, max_bytes: int) -> list[int]:
@@ -603,6 +765,32 @@ class RefineRequest(BaseModel):
     output_type: str = "quiz"
 
 
+def _refine_blueprint(meta: dict, previous_segments: list, config: dict, count: int | None) -> list[dict]:
+    stored = meta.get("blueprint_slots")
+    slots = []
+    if isinstance(stored, list):
+        for index, slot in enumerate(stored[:30], start=1):
+            if not isinstance(slot, dict) or slot.get("slot") != index:
+                break
+            bloom = normalize_bloom(slot.get("bloom_level"))
+            skill = normalize_skill(slot.get("skill_id"))
+            if not bloom or not skill:
+                break
+            slots.append({"slot": index, "bloom_level": bloom, "skill_id": skill,
+                          "segment_index": slot.get("segment_index")})
+        if slots and len(slots) == len(stored) and (count is None or len(slots) == count):
+            return slots
+
+    original_counts = [len(seg["quiz"]) if isinstance(seg, dict) and isinstance(seg.get("quiz"), list) else 0
+                       for seg in previous_segments]
+    plan = build_blueprint(count if count is not None else max(1, sum(original_counts)), config)
+    if count is None:
+        for index, group in enumerate(slice_blueprint(plan, original_counts), start=1):
+            for slot in group:
+                slot["segment_index"] = index
+    return plan
+
+
 @app.post("/api/v1/refine-pdf")
 def refine_pdf_endpoint(req: RefineRequest) -> dict:
     effective_key = (req.api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
@@ -625,7 +813,7 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
         lecture=is_lecture,
     )
     if not isinstance(raw, dict) or raw.get("error") or raw.get("parse_error"):
-        err_msg = raw.get("error") if isinstance(raw, dict) else "Invalid AI JSON response"
+        err_msg = (raw.get("error") if isinstance(raw, dict) else None) or "Invalid AI JSON response"
         raise HTTPException(status_code=502, detail=f"AI refinement failed: {err_msg}")
 
     raw_sum = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
@@ -640,16 +828,25 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
 
     raw_segs = raw.get("segments") if isinstance(raw.get("segments"), list) else []
     orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
+    if is_lecture and orig_segs:
+        # Match the response to the original page ranges so a missing section does not shift later targets.
+        revised_by_range = {(str(seg["page_start"]), str(seg.get("page_end") or seg["page_start"])): seg
+                            for seg in raw_segs if isinstance(seg, dict) and seg.get("page_start")}
+        if revised_by_range:
+            raw_segs = [revised_by_range.get((str(seg.get("page_start")), str(seg.get("page_end") or seg.get("page_start"))), {})
+                        if isinstance(seg, dict) else {} for seg in orig_segs]
+        elif len(raw_segs) != len(orig_segs):
+            raise HTTPException(status_code=502, detail="AI refinement did not preserve the lecture's page ranges.")
     segments_out = []
     for idx, seg in enumerate(raw_segs):
         if not isinstance(seg, dict):
             continue
         qs = _normalize_quiz_items({"questions": seg.get("quiz", [])}, lecture=is_lecture)
-        if not qs:
+        if not qs and not is_lecture:
             continue
         orig_seg = orig_segs[idx] if idx < len(orig_segs) and isinstance(orig_segs[idx], dict) else {}
-        p_start = int(seg.get("page_start") or orig_seg.get("page_start") or 1)
-        p_end = int(seg.get("page_end") or orig_seg.get("page_end") or p_start)
+        p_start = int(orig_seg.get("page_start") or seg.get("page_start") or 1)
+        p_end = int(orig_seg.get("page_end") or seg.get("page_end") or p_start)
         seg_summary = str(seg.get("segment_summary") or orig_seg.get("segment_summary") or f"Trang {p_start}–{p_end}").strip()
         segment_out = {
             "page_start": max(1, p_start),
@@ -668,8 +865,56 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
                 segment_out["exercises"] = exercises
         segments_out.append(segment_out)
 
-    if not segments_out:
+    if not any(seg["quiz"] for seg in segments_out):
         raise HTTPException(status_code=502, detail="AI refinement produced no valid 4-option questions. Please retry.")
+
+    orig_meta = req.content.get("assessment_meta") if isinstance(req.content.get("assessment_meta"), dict) else {}
+    saved_setting = orig_meta.get("quality_check_enabled")
+    was_ai_gate = saved_setting if isinstance(saved_setting, bool) else orig_meta.get("quality_gate") in (
+        "ai_verified", "ai_unavailable", "edited_unverified",
+    )
+    refine_cfg = normalize_config(
+        preset=str(orig_meta.get("preset") or "balanced"),
+        bloom_levels=orig_meta.get("target_blooms") or [],
+        skill_ids=orig_meta.get("target_skills") or [],
+        quality_check=was_ai_gate,
+    )
+    total_q = sum(len(s.get("quiz", [])) for s in segments_out)
+    if not is_lecture and total_q != req.num_questions:
+        raise HTTPException(status_code=502, detail=f"AI refinement supplied {total_q} of {req.num_questions} valid questions. Please retry.")
+    bp = _refine_blueprint(orig_meta, orig_segs or segments_out, refine_cfg, None if is_lecture else req.num_questions)
+    if is_lecture:
+        bp_slices = [[slot for slot in bp if slot.get("segment_index") == index]
+                     for index in range(1, len(segments_out) + 1)]
+    else:
+        bp_slices = slice_blueprint(bp, [len(seg["quiz"]) for seg in segments_out])
+    for idx, seg in enumerate(segments_out):
+        seg["quiz"] = apply_blueprint_defaults(
+            seg.get("quiz", []),
+            bp_slices[idx] if idx < len(bp_slices) else [],
+            source_ref={
+                "segment_index": idx + 1,
+                "page_start": seg.get("page_start", 1),
+                "page_end": seg.get("page_end", seg.get("page_start", 1)),
+            },
+        )
+    refine_gate = "rule_checked"
+    all_refined_qs = [q for seg in segments_out for q in seg.get("quiz", [])]
+    if was_ai_gate and all_refined_qs:
+        verified_qs, refine_gate = verify_and_repair_quiz_batch(
+            source_text=req.extracted_text,
+            questions=all_refined_qs,
+            model=effective_model,
+            api_key=effective_key,
+            user_message=req.feedback,
+        )
+        cursor = 0
+        for seg in segments_out:
+            cnt = len(seg.get("quiz", []))
+            if cnt:
+                seg["quiz"] = verified_qs[cursor : cursor + cnt]
+                cursor += cnt
+    assessment_meta = summarize_assessment_meta(segments_out, refine_cfg, refine_gate, bp)
 
     return {
         "processing_time_seconds": round(time.time() - start_time, 2),
@@ -679,7 +924,81 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
                 "main_points": main_points,
             },
             "segments": segments_out,
+            "assessment_meta": assessment_meta,
         },
+    }
+
+
+class AdaptiveQuizRequest(BaseModel):
+    source_text: str = Field(..., min_length=10)
+    weak_skills: list[str] = Field(default_factory=list)
+    weak_blooms: list[str] = Field(default_factory=list)
+    previous_questions: list[str] = Field(default_factory=list)
+    num_questions: int = Field(5, ge=1, le=15)
+    enable_quality_check: bool = True
+    model: str = ""
+    api_key: str = ""
+
+
+@app.post("/api/v1/adaptive-quiz")
+def adaptive_quiz_endpoint(req: AdaptiveQuizRequest) -> dict:
+    """Closed-loop personalized practice quiz generator targeting learner's weakest Bloom/Skill areas."""
+    effective_key = (req.api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    if not effective_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing Gemini API key. Provide api_key in the request, Moodle Admin settings, or python_service/.env.",
+        )
+    effective_model = (req.model or "").strip() or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)
+    start_time = time.time()
+
+    cfg = normalize_config(
+        preset="adaptive",
+        weak_skills=req.weak_skills,
+        weak_blooms=req.weak_blooms,
+        quality_check=req.enable_quality_check,
+    )
+    blueprint = build_blueprint(req.num_questions, cfg)
+    study_tip = ""
+
+    def generate_batch(remaining, used, previous):
+        nonlocal study_tip
+        raw = generate_adaptive_quiz(
+            source_text=req.source_text, blueprint=blueprint[used:used + remaining],
+            weak_skills=cfg["weak_skills"], weak_blooms=cfg["weak_blooms"], num_questions=remaining,
+            previous_questions=(previous + (req.previous_questions or [])), model=effective_model, api_key=effective_key,
+        )
+        if isinstance(raw, dict) and raw.get("study_tip"):
+            study_tip = str(raw["study_tip"]).strip()
+        return raw
+
+    qs = _collect_questions(req.num_questions, generate_batch, lecture=True)
+
+    qs = apply_blueprint_defaults(qs, blueprint)
+    quality_gate_tier = "rule_checked"
+    if cfg["quality_check"]:
+        qs, quality_gate_tier = verify_and_repair_quiz_batch(
+            source_text=req.source_text,
+            questions=qs,
+            model=effective_model,
+            api_key=effective_key,
+        )
+
+    segments_out = [{
+        "page_start": 1,
+        "page_end": 1,
+        "segment_summary": study_tip or "Bộ câu hỏi ôn tập cá nhân hóa theo điểm yếu năng lực.",
+        "quiz": qs,
+    }]
+    assessment_meta = summarize_assessment_meta(segments_out, cfg, quality_gate_tier, blueprint)
+
+    return {
+        "processing_time_seconds": round(time.time() - start_time, 2),
+        "study_tip": study_tip,
+        "weak_skills": cfg["weak_skills"],
+        "weak_blooms": cfg["weak_blooms"],
+        "questions": qs,
+        "assessment_meta": assessment_meta,
     }
 
 

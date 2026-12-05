@@ -16,3 +16,19 @@
 .ml-lecture-text {
   white-space: pre-line;
 }
+.ml-badge-bloom, .pq-badge-bloom {
+  font-weight: 600;
+  color: #fff !important;
+}
+.ml-bloom-remember, .pq-bloom-remember { background-color: #64748b !important; }
+.ml-bloom-understand, .pq-bloom-understand { background-color: #2563eb !important; }
+.ml-bloom-apply, .pq-bloom-apply { background-color: #0d9488 !important; }
+.ml-bloom-analyze, .pq-bloom-analyze { background-color: #d97706 !important; }
+.ml-bloom-evaluate, .pq-bloom-evaluate { background-color: #9333ea !important; }
+.ml-bloom-create, .pq-bloom-create { background-color: #dc2626 !important; }
+.ml-badge-skill, .pq-badge-skill {
+  background-color: #eef2ff !important;
+  color: #3730a3 !important;
+  border: 1px solid #c7d2fe;
+  font-weight: 500;
+}

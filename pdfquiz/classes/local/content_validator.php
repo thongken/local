@@ -103,6 +103,14 @@ class content_validator {
                 if (!self::s($q['explanation'] ?? null)) {
                     $e[] = "$p.explanation";
                 }
+                if (isset($q['bloom_level']) && trim((string)$q['bloom_level']) !== '' &&
+                        assessment_framework::normalize_bloom($q['bloom_level']) === '') {
+                    $e[] = "$p.bloom_level";
+                }
+                if (isset($q['skill_id']) && trim((string)$q['skill_id']) !== '' &&
+                        assessment_framework::normalize_skill($q['skill_id']) === '') {
+                    $e[] = "$p.skill_id";
+                }
             }
         }
         return $e;

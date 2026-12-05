@@ -65,6 +65,7 @@ class quiz_creator {
                 if (!empty($saved->errors) || !empty($saved->error)) {
                     throw new \moodle_exception('quizsavefailed', 'local_microlearning');
                 }
+                self::tag_question((int)$saved->id, $context, $question);
                 quiz_add_quiz_question($saved->id, $quiz, 0, 1);
             }
             $quizobj = \mod_quiz\quiz_settings::create($quiz->id);
@@ -123,11 +124,41 @@ class quiz_creator {
             'correctfeedback' => $editor(''), 'partiallycorrectfeedback' => $editor(''), 'incorrectfeedback' => $editor(''),
             'answer' => [], 'fraction' => [], 'feedback' => [],
         ];
-        foreach ($question['options'] as $option) {
+        $optfeedback = is_array($question['option_explanations'] ?? null) ? array_values($question['option_explanations']) : [];
+        foreach (array_values($question['options']) as $optidx => $option) {
             $form->answer[] = $editor($option);
             $form->fraction[] = trim($option) === trim($question['correct_answer']) ? 1 : 0;
-            $form->feedback[] = $editor('');
+            $fb = isset($optfeedback[$optidx]) && is_string($optfeedback[$optidx]) ? trim($optfeedback[$optidx]) : '';
+            $form->feedback[] = $editor($fb);
         }
         return $form;
+    }
+
+    private static function tag_question(int $questionid, \context $context, array $question): void {
+        if (class_exists(\local_pdfquiz\local\assessment_framework::class)) {
+            \local_pdfquiz\local\assessment_framework::tag_question($questionid, $context, $question);
+            return;
+        }
+        global $CFG;
+        if (empty($CFG->usetags) || !class_exists(\core_tag_tag::class)) {
+            return;
+        }
+        $tags = [];
+        $bloom = strtolower(trim((string)($question['bloom_level'] ?? '')));
+        $skill = strtoupper(trim((string)($question['skill_id'] ?? '')));
+        if (in_array($bloom, ['remember', 'understand', 'apply', 'analyze', 'evaluate', 'create'], true)) {
+            $tags[] = 'bloom:' . $bloom;
+        }
+        if (preg_match('/^S[1-9]$/', $skill)) {
+            $tags[] = 'skill:' . $skill;
+        }
+        if ($tags) {
+            $tags[] = 'codelit-ai';
+            try {
+                \core_tag_tag::set_item_tags('core_question', 'question', $questionid, $context, $tags);
+            } catch (\Throwable $ignored) {
+                // Keep quiz creation resilient when tagging is disabled.
+            }
+        }
     }
 }

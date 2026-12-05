@@ -1,4 +1,5 @@
 <div class="local-pdfquiz-lecture-cards">
+    {{{assessmentsummary}}}
     {{#hassummary}}
         <article class="card mb-3">
             <div class="card-body">
@@ -63,7 +64,14 @@
                         <summary>{{#str}} lecturequiz, local_pdfquiz {{/str}}</summary>
                         <ol class="mt-2">
                             {{#quiz}}
-                                <li class="mb-3" data-practice-slot="{{slot}}">
+                                <li class="mb-3" data-practice-slot="{{slot}}" data-bloom="{{bloom_level}}" data-skill="{{skill_id}}" data-quality-score="{{quality_score}}" data-quality-passed="{{quality_passed}}" data-quality-tier="{{quality_tier}}">
+                                    {{#hasbadges}}
+                                        <div class="pq-cognitive-badges d-flex flex-wrap gap-1 mb-1">
+                                            {{#bloom_label}}<span class="badge pq-badge-bloom pq-bloom-{{bloom_level}}">{{bloom_label}}</span>{{/bloom_label}}
+                                            {{#skill_label}}<span class="badge pq-badge-skill">{{skill_label}}</span>{{/skill_label}}
+                                            {{#quality_label}}<span class="badge {{quality_class}}">{{quality_label}}</span>{{/quality_label}}
+                                        </div>
+                                    {{/hasbadges}}
                                     <p class="fw-semibold mb-1">{{question}}</p>
                                     <ul class="mb-1">
                                         {{#options}}<li data-practice-feedback="{{feedback}}">{{label}}</li>{{/options}}
