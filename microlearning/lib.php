@@ -2,6 +2,7 @@
 use local_microlearning\local\course_publisher;
 use local_microlearning\local\narration_service;
 use local_microlearning\local\narration_workspace;
+use local_microlearning\local\slide_deck;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -48,7 +49,38 @@ function local_microlearning_pluginfile($course, $cm, $context, $filearea, $args
     global $DB, $USER;
 
     if (!$context instanceof context_course || (int)$course->id !== (int)$context->instanceid ||
-            $course->id == SITEID || count($args) !== 2 || !ctype_digit($args[0])) {
+            $course->id == SITEID || empty($args) || !ctype_digit((string)$args[0])) {
+        return false;
+    }
+
+    // Draft slide preview images: /<contextid>/local_microlearning/draft_slides/<userid>/<draftkey>/slide_N.png
+    if ($filearea === slide_deck::DRAFT_AREA) {
+        if (count($args) !== 3) {
+            return false;
+        }
+        [$ownerid, $draftkey, $filename] = $args;
+        require_login($course, false);
+        if ((int)$ownerid !== (int)$USER->id || !has_capability(narration_workspace::CAPABILITY, $context) ||
+                !preg_match('/\A[a-f0-9]{16,64}\z/D', (string)$draftkey) ||
+                !slide_deck::is_safe_slide_image((string)$filename)) {
+            return false;
+        }
+        $file = get_file_storage()->get_file(
+            $context->id,
+            'local_microlearning',
+            $filearea,
+            (int)$ownerid,
+            '/' . $draftkey . '/',
+            (string)$filename
+        );
+        if (!$file || $file->is_directory()) {
+            return false;
+        }
+        send_stored_file($file, 0, 0, false, $options);
+        return true;
+    }
+
+    if (count($args) !== 2) {
         return false;
     }
 
@@ -60,7 +92,7 @@ function local_microlearning_pluginfile($course, $cm, $context, $filearea, $args
         if (!is_enrolled($context, $USER->id, '', true) && !has_capability('moodle/course:view', $context)) {
             return false;
         }
-        if ($filename !== course_publisher::PUBLISHED_FILENAME) {
+        if ($filename !== course_publisher::PUBLISHED_FILENAME && !slide_deck::is_safe_deck_asset((string)$filename)) {
             return false;
         }
         $cmid = course_publisher::get_published_cmid($itemid);
@@ -80,6 +112,27 @@ function local_microlearning_pluginfile($course, $cm, $context, $filearea, $args
             return false;
         }
         send_stored_file($file, 86400, 0, $forcedownload, $options);
+        return true;
+    }
+
+    if ($filearea === slide_deck::DECK_AREA) {
+        require_login($course, false);
+        if (!has_capability(narration_workspace::CAPABILITY, $context) ||
+                !slide_deck::is_safe_deck_asset((string)$filename)) {
+            return false;
+        }
+        if (!$DB->record_exists(narration_service::JOBS, [
+            'id' => $itemid,
+            'courseid' => $course->id,
+            'userid' => $USER->id,
+        ])) {
+            return false;
+        }
+        $file = get_file_storage()->get_file($context->id, 'local_microlearning', $filearea, $itemid, '/', $filename);
+        if (!$file || $file->is_directory()) {
+            return false;
+        }
+        send_stored_file($file, 3600, 0, $forcedownload, $options);
         return true;
     }
 
@@ -106,6 +159,6 @@ function local_microlearning_pluginfile($course, $cm, $context, $filearea, $args
     if (!$file || $file->is_directory()) {
         return false;
     }
-    send_stored_file($file, 0, 0, $forcedownload, $options);
+    send_stored_file($file, 3600, 0, $forcedownload, $options);
     return true;
 }

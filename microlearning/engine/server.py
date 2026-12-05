@@ -20,7 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from documents import extract
+from documents import MAX_PARTS, extract
 from reference_audio import UPLOAD_FORMATS, prepare_reference
 from synthesis import JobCancelled, MAX_REFERENCE, MAX_SCRIPT, PRESET_VOICES, SpeechModel, validate_reference
 
@@ -89,16 +89,38 @@ def decode_input(encoded, limit, error):
     return decoded
 
 
-def _validate_synthesis_payload(payload):
-    text = payload.get("text")
+def _validate_synthesis_payload(payload, allow_segments=False):
     voice = payload.get("voice", "")
-    if not isinstance(text, str) or not text.strip() or len(text) > MAX_SCRIPT:
-        raise HTTPException(422, "scriptlimit")
     if not isinstance(voice, str) or voice not in PRESET_VOICES:
         raise HTTPException(422, "voicenotfound")
     reference = None
     if "reference" in payload and payload["reference"] is not None:
         reference = decode_input(payload["reference"], MAX_REFERENCE, "voiceformat")
+
+    segments = None
+    if allow_segments and "segments" in payload and payload["segments"] is not None:
+        raw_segments = payload["segments"]
+        if not isinstance(raw_segments, list) or not 0 < len(raw_segments) <= MAX_PARTS:
+            raise HTTPException(422, "scriptlimit")
+        cleaned = []
+        total_len = 0
+        for item in raw_segments:
+            if not isinstance(item, str):
+                raise HTTPException(422, "scriptlimit")
+            part = item.strip()
+            total_len += len(part)
+            cleaned.append(part)
+        if total_len == 0 or total_len > MAX_SCRIPT:
+            raise HTTPException(422, "scriptlimit")
+        segments = cleaned
+        text = "\n\n".join(part for part in cleaned if part)
+    else:
+        text = payload.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_SCRIPT:
+            raise HTTPException(422, "scriptlimit")
+
+    if allow_segments:
+        return text, segments, voice, reference
     return text, voice, reference
 
 
@@ -123,7 +145,7 @@ def _cleanup_expired_jobs_locked():
             shutil.rmtree(entry["folder"], ignore_errors=True)
 
 
-def _run_background_job(job_id, text, voice, reference, cancel_event):
+def _run_background_job(job_id, text, segments, voice, reference, cancel_event):
     with JOBS_LOCK:
         entry = JOBS.get(job_id)
         if entry is None or cancel_event.is_set():
@@ -137,10 +159,26 @@ def _run_background_job(job_id, text, voice, reference, cancel_event):
         entry["updated"] = time.time()
         folder = entry["folder"]
         destination = Path(folder) / "narration.wav"
+        segment_dir = Path(folder) / "segments"
     error_code = ""
     final_status = "done"
+    timings = []
+
+    def update_progress(done, total):
+        with JOBS_LOCK:
+            item = JOBS.get(job_id)
+            if item is not None:
+                item["progress"] = {"done": done, "total": total}
+                item["updated"] = time.time()
+
     try:
-        speech.synthesize(text, voice, reference, destination, cancel_event=cancel_event)
+        if segments is not None:
+            timings = speech.synthesize_segments(
+                segments, voice, reference, destination, segment_dir,
+                cancel_event=cancel_event, on_progress=update_progress,
+            )
+        else:
+            speech.synthesize(text, voice, reference, destination, cancel_event=cancel_event)
     except JobCancelled:
         logger.info("Speech job %s cancelled by caller", job_id)
         with JOBS_LOCK:
@@ -173,6 +211,10 @@ def _run_background_job(job_id, text, voice, reference, cancel_event):
         entry["updated"] = time.time()
         if final_status == "done":
             entry["audio"] = str(destination)
+            entry["timings"] = timings
+            if segments is not None:
+                entry["segment_dir"] = str(segment_dir)
+                entry["progress"] = {"done": len(segments), "total": len(segments)}
         else:
             shutil.rmtree(folder, ignore_errors=True)
             entry["folder"] = None
@@ -191,8 +233,9 @@ def list_voices():
 @app.post("/v1/documents/extract", dependencies=[Depends(authenticate)])
 def extract_document(payload=Depends(read_payload)):
     raw = decode_input(payload.get("content"), MAX_DOCUMENT, "documentlimit")
+    render_images = bool(payload.get("render_images", False))
     try:
-        return {"slides": extract(payload.get("kind"), raw)}
+        return {"slides": extract(payload.get("kind"), raw, render_images=render_images)}
     except ValueError as error:
         known = ("documentformat", "documentempty", "documentlimit")
         raise HTTPException(422, str(error) if str(error) in known else "documentformat") from None
@@ -249,7 +292,7 @@ async def prepare_voice(request: Request, kind: str, start: int | None = Query(d
 
 @app.post("/v1/jobs", dependencies=[Depends(authenticate)])
 def create_job(payload=Depends(read_payload)):
-    text, voice, reference = _validate_synthesis_payload(payload)
+    text, segments, voice, reference = _validate_synthesis_payload(payload, allow_segments=True)
     if reference is not None:
         try:
             validate_reference(reference)
@@ -265,12 +308,18 @@ def create_job(payload=Depends(read_payload)):
             "error": "",
             "folder": folder,
             "audio": None,
+            "segment_dir": None,
+            "segment_count": len(segments) if segments is not None else 0,
+            "timings": [],
+            "progress": {"done": 0, "total": len(segments)} if segments is not None else None,
             "updated": time.time(),
             "cancel_event": cancel_event,
             "future": None,
         }
-        JOBS[job_id]["future"] = JOB_EXECUTOR.submit(_run_background_job, job_id, text, voice, reference, cancel_event)
-    return {"job_id": job_id, "status": "queued"}
+        JOBS[job_id]["future"] = JOB_EXECUTOR.submit(
+            _run_background_job, job_id, text, segments, voice, reference, cancel_event
+        )
+    return {"job_id": job_id, "status": "queued", "segment_count": len(segments) if segments is not None else 0}
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(authenticate)])
@@ -279,7 +328,17 @@ def job_status(job_id: str):
         entry = JOBS.get(job_id)
         if entry is None:
             raise HTTPException(404, "narrationnotfound")
-        return {"job_id": job_id, "status": entry["status"], "error": entry["error"]}
+        response = {
+            "job_id": job_id,
+            "status": entry["status"],
+            "error": entry["error"],
+            "segment_count": entry.get("segment_count", 0),
+        }
+        if entry.get("progress") is not None:
+            response["progress"] = entry["progress"]
+        if entry["status"] == "done" and entry.get("timings"):
+            response["timings"] = entry["timings"]
+        return response
 
 
 @app.get("/v1/jobs/{job_id}/audio", dependencies=[Depends(authenticate)])
@@ -292,6 +351,26 @@ def job_audio(job_id: str):
             raise HTTPException(409, "speechbusy")
         audio_path = entry["audio"]
     return FileResponse(audio_path, media_type="audio/wav")
+
+
+@app.get("/v1/jobs/{job_id}/segments/{index}", dependencies=[Depends(authenticate)])
+def job_segment_audio(job_id: str, index: int):
+    if index < 0 or index >= MAX_PARTS:
+        raise HTTPException(404, "narrationnotfound")
+    with JOBS_LOCK:
+        entry = JOBS.get(job_id)
+        if entry is None:
+            raise HTTPException(404, "narrationnotfound")
+        if entry["status"] != "done":
+            raise HTTPException(409, "speechbusy")
+        segment_dir = entry.get("segment_dir")
+        if not segment_dir:
+            raise HTTPException(404, "narrationnotfound")
+        seg_path = Path(segment_dir) / f"slide_{index + 1}.wav"
+        if not seg_path.is_file():
+            raise HTTPException(404, "narrationnotfound")
+        resolved = str(seg_path)
+    return FileResponse(resolved, media_type="audio/wav")
 
 
 @app.delete("/v1/jobs/{job_id}", dependencies=[Depends(authenticate)])

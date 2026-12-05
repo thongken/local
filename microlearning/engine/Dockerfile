@@ -2,7 +2,10 @@ FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HF_HOME=/models
 WORKDIR /srv
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libsndfile1 \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgomp1 libsndfile1 libreoffice-impress \
+        fonts-dejavu-core fonts-liberation fonts-noto-core fontconfig \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home speech \
     && install -d -o speech -g speech /models

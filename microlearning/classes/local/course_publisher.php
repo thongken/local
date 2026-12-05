@@ -134,8 +134,19 @@ class course_publisher {
             '/',
             self::PUBLISHED_FILENAME
         )->out(false);
-
-        $contenthtml = self::render_page_html($audiourl, (string)$job->script);
+        $deck = slide_deck::copy_deck_to_published($context, (int)$job->userid, (int)$job->id);
+        if ($deck && !empty($deck['slides'])) {
+            // Do not expose raw teacher voice WAV downloads on student-facing course pages.
+            $contenthtml = slide_deck::render_interactive_deck(
+                $context,
+                (int)$job->id,
+                $deck,
+                self::PUBLISHED_AREA,
+                null
+            );
+        } else {
+            $contenthtml = self::render_page_html($audiourl, (string)$job->script);
+        }
         $course = get_course($context->instanceid);
         [, , , , $moduleinfo] = prepare_new_moduleinfo_data($course, 'page', $sectionnum);
 
@@ -171,18 +182,14 @@ class course_publisher {
     }
 
     private static function render_page_html(string $audiourl, string $script): string {
-        $downloadlabel = get_string('publishedlecturedownload', 'local_microlearning');
         $scriptheading = get_string('publishedlecturescriptheading', 'local_microlearning');
         $audiolabel = get_string('publishedlectureaudioheading', 'local_microlearning');
 
         $html = '<div class="local-microlearning-published-lecture">';
         $html .= '<h4>' . s($audiolabel) . '</h4>';
-        $html .= '<p><audio controls preload="metadata" playsinline style="width:100%;max-width:720px;">'
+        $html .= '<p><audio controls controlsList="nodownload" preload="metadata" playsinline style="width:100%;max-width:720px;">'
             . '<source src="' . s($audiourl) . '" type="audio/wav">'
-            . '<a href="' . s($audiourl) . '">' . s($downloadlabel) . '</a>'
             . '</audio></p>';
-        $html .= '<p class="small"><a href="' . s($audiourl) . '" download="' . self::PUBLISHED_FILENAME . '">'
-            . s($downloadlabel) . '</a></p>';
 
         $normalized = str_replace(["\r\n", "\r"], "\n", trim($script));
         if ($normalized !== '') {
@@ -198,5 +205,26 @@ class course_publisher {
         }
         $html .= '</div>';
         return $html;
+    }
+
+    /**
+     * Inject the interactive slide-player stylesheet and script on mod_page view screens
+     * so published slide-by-slide lectures run natively inside Moodle without inline script tags.
+     */
+    public static function inject_slide_player(\core\hook\output\before_footer_html_generation $hook): void {
+        global $CFG, $PAGE;
+        if (($PAGE->pagetype ?? '') !== 'mod-page-view') {
+            return;
+        }
+        $csspath = $CFG->dirroot . '/local/microlearning/slide_player.css';
+        $jspath = $CFG->dirroot . '/local/microlearning/slide_player.js';
+        $cssrev = is_file($csspath) ? filemtime($csspath) : 1;
+        $jsrev = is_file($jspath) ? filemtime($jspath) : 1;
+        $cssurl = (new \moodle_url('/local/microlearning/slide_player.css', ['v' => $cssrev]))->out(false);
+        $jsurl = (new \moodle_url('/local/microlearning/slide_player.js', ['v' => $jsrev]))->out(false);
+        $hook->add_html(
+            '<link rel="stylesheet" href="' . s($cssurl) . '">' .
+            '<script src="' . s($jsurl) . '" defer></script>'
+        );
     }
 }

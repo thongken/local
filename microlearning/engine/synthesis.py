@@ -141,6 +141,30 @@ class SpeechModel:
             self.voice_cache.popitem(last=False)
         return profile
 
+    def _ensure_model(self):
+        if self.model is None:
+            from vieneu import Vieneu
+
+            options = {"backend": "onnx"} if self.mode == "v3turbo" else {}
+            self.model = Vieneu(mode=self.mode, **options)
+
+    def _base_infer_options(self, voice, reference, workdir):
+        options = {}
+        has_preencode = self._supports_preencoded_voice()
+        if reference:
+            if has_preencode:
+                options["voice"] = self._get_or_encode_reference(reference, workdir)
+            else:
+                sample = Path(workdir) / "reference.wav"
+                sample.write_bytes(reference)
+                options["ref_audio"] = str(sample)
+        elif voice:
+            options["voice"] = "Thùy Dung" if voice == "Ái Hân" and self.mode == "v3turbo" else voice
+
+        if self.mode == "v3turbo" and has_preencode:
+            options["temperature"] = self.temperature
+        return options
+
     def synthesize(self, text, voice, reference, destination, cancel_event=None):
         if cancel_event is not None and cancel_event.is_set():
             raise JobCancelled()
@@ -151,30 +175,14 @@ class SpeechModel:
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise JobCancelled()
-            if self.model is None:
-                from vieneu import Vieneu
-
-                options = {"backend": "onnx"} if self.mode == "v3turbo" else {}
-                self.model = Vieneu(mode=self.mode, **options)
+            self._ensure_model()
             import soundfile as sf
 
             if cancel_event is not None and cancel_event.is_set():
                 raise JobCancelled()
 
             options = {"text": text}
-            has_preencode = self._supports_preencoded_voice()
-            if reference:
-                if has_preencode:
-                    options["voice"] = self._get_or_encode_reference(reference, Path(destination).parent)
-                else:
-                    sample = Path(destination).with_name("reference.wav")
-                    sample.write_bytes(reference)
-                    options["ref_audio"] = str(sample)
-            elif voice:
-                options["voice"] = "Thùy Dung" if voice == "Ái Hân" and self.mode == "v3turbo" else voice
-
-            if self.mode == "v3turbo" and has_preencode:
-                options["temperature"] = self.temperature
+            options.update(self._base_infer_options(voice, reference, Path(destination).parent))
 
             # Write each completed chunk to one WAV so long lectures do not accumulate in memory.
             with sf.SoundFile(destination, mode="w", samplerate=self.model.sample_rate,
@@ -187,5 +195,110 @@ class SpeechModel:
                     wav.write(chunk)
                 if not wav.tell():
                     raise RuntimeError("Empty narration")
+        finally:
+            self.lock.release()
+
+    def synthesize_segments(self, segments, voice, reference, destination, segment_dir, cancel_event=None, on_progress=None):
+        """Synthesize each slide script to its own WAV while also writing one combined narration WAV."""
+        if cancel_event is not None and cancel_event.is_set():
+            raise JobCancelled()
+        if reference:
+            validate_reference(reference)
+        if not self.lock.acquire(timeout=10):
+            raise TimeoutError("speechbusy")
+        try:
+            if cancel_event is not None and cancel_event.is_set():
+                raise JobCancelled()
+            self._ensure_model()
+            import soundfile as sf
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise JobCancelled()
+
+            workdir = Path(destination).parent
+            seg_root = Path(segment_dir)
+            seg_root.mkdir(parents=True, exist_ok=True)
+            base_options = self._base_infer_options(voice, reference, workdir)
+            sample_rate = int(self.model.sample_rate)
+            gap_samples = np.zeros(int(round(sample_rate * 0.35)), dtype=np.float32)
+
+            timings = []
+            total = len(segments)
+            spoken_count = 0
+
+            with sf.SoundFile(destination, mode="w", samplerate=sample_rate,
+                              channels=1, format="WAV", subtype="PCM_16") as combined:
+                for index, raw_text in enumerate(segments):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise JobCancelled()
+                    seg_text = raw_text.strip()
+                    if not seg_text:
+                        cursor = round(combined.tell() / sample_rate, 3)
+                        timings.append({
+                            "index": index,
+                            "has_audio": False,
+                            "start": cursor,
+                            "end": cursor,
+                            "duration": 0.0,
+                            "filename": "",
+                        })
+                        if on_progress is not None:
+                            on_progress(index + 1, total)
+                        continue
+
+                    if spoken_count > 0 and len(gap_samples):
+                        if (combined.tell() + len(gap_samples)) * 2 + 44 > MAX_WAV:
+                            raise ValueError("narrationwavlimit")
+                        combined.write(gap_samples)
+
+                    start_frame = combined.tell()
+                    seg_name = f"slide_{index + 1}.wav"
+                    seg_path = seg_root / seg_name
+                    seg_options = dict(base_options)
+                    seg_options["text"] = seg_text
+
+                    with sf.SoundFile(seg_path, mode="w", samplerate=sample_rate,
+                                      channels=1, format="WAV", subtype="PCM_16") as seg_wav:
+                        for chunk in self.model.infer_stream(**seg_options):
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise JobCancelled()
+                            if (combined.tell() + len(chunk)) * 2 + 44 > MAX_WAV:
+                                raise ValueError("narrationwavlimit")
+                            seg_wav.write(chunk)
+                            combined.write(chunk)
+                        seg_frames = seg_wav.tell()
+
+                    if seg_frames <= 0:
+                        try:
+                            seg_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        cursor = round(start_frame / sample_rate, 3)
+                        timings.append({
+                            "index": index,
+                            "has_audio": False,
+                            "start": cursor,
+                            "end": cursor,
+                            "duration": 0.0,
+                            "filename": "",
+                        })
+                    else:
+                        end_frame = combined.tell()
+                        spoken_count += 1
+                        timings.append({
+                            "index": index,
+                            "has_audio": True,
+                            "start": round(start_frame / sample_rate, 3),
+                            "end": round(end_frame / sample_rate, 3),
+                            "duration": round(seg_frames / sample_rate, 3),
+                            "filename": seg_name,
+                        })
+
+                    if on_progress is not None:
+                        on_progress(index + 1, total)
+
+                if not combined.tell():
+                    raise RuntimeError("Empty narration")
+            return timings
         finally:
             self.lock.release()

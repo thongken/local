@@ -59,17 +59,21 @@ class speech_client {
         }
     }
 
-    public static function extract(string $kind, string $content): array {
+    public static function extract(string $kind, string $content, bool $renderimages = false): array {
         if (!in_array($kind, self::DOCUMENT_FORMATS, true) || $content === '') {
             throw new \moodle_exception('documentformat', 'local_microlearning');
         }
         if (strlen($content) > self::MAX_DOCUMENT_BYTES) {
             throw new \moodle_exception('documentlimit', 'local_microlearning');
         }
-        $reply = json_decode(self::request('/v1/documents/extract', [
+        $payload = [
             'kind' => $kind,
             'content' => base64_encode($content),
-        ], 60), true);
+        ];
+        if ($renderimages) {
+            $payload['render_images'] = true;
+        }
+        $reply = json_decode(self::request('/v1/documents/extract', $payload, $renderimages ? 150 : 60), true);
         $slides = $reply['slides'] ?? null;
         if (!is_array($slides) || !array_is_list($slides) || !$slides || count($slides) > 120) {
             throw new \moodle_exception('speechunavailable', 'local_microlearning');
@@ -124,8 +128,11 @@ class speech_client {
         return $wav;
     }
 
-    public static function create_job(string $script, string $preset, ?string $sample): string {
+    public static function create_job(string $script, string $preset, ?string $sample, ?array $segments = null): string {
         $payload = ['text' => $script, 'voice' => $preset];
+        if ($segments !== null && count($segments) > 0) {
+            $payload['segments'] = array_values($segments);
+        }
         if ($sample !== null) {
             $payload['reference'] = base64_encode($sample);
         }
@@ -137,7 +144,15 @@ class speech_client {
         return $jobid;
     }
 
-    /** @return array{status: string, error: string} */
+    /**
+     * @return array{
+     *   status: string,
+     *   error: string,
+     *   segment_count: int,
+     *   progress: ?array{done: int, total: int},
+     *   timings: array
+     * }
+     */
     public static function job_status(string $remotejobid): array {
         if (!preg_match('/\A[a-f0-9]{16,64}\z/D', $remotejobid)) {
             throw new \moodle_exception('narrationnotfound', 'local_microlearning');
@@ -151,7 +166,21 @@ class speech_client {
         if ($error !== '' && !in_array($error, self::SERVICE_ERRORS, true)) {
             $error = 'speechgenerationfailed';
         }
-        return ['status' => $status, 'error' => $error];
+        $progress = null;
+        if (is_array($reply['progress'] ?? null)) {
+            $progress = [
+                'done' => max(0, (int)($reply['progress']['done'] ?? 0)),
+                'total' => max(0, (int)($reply['progress']['total'] ?? 0)),
+            ];
+        }
+        $timings = is_array($reply['timings'] ?? null) ? $reply['timings'] : [];
+        return [
+            'status' => $status,
+            'error' => $error,
+            'segment_count' => max(0, (int)($reply['segment_count'] ?? 0)),
+            'progress' => $progress,
+            'timings' => $timings,
+        ];
     }
 
     public static function download_job_audio(string $remotejobid, string $destination): void {
@@ -164,6 +193,22 @@ class speech_client {
         }
         try {
             self::request('/v1/jobs/' . $remotejobid . '/audio', null, 300, null, $file);
+            self::validate_wav_file($file);
+        } finally {
+            fclose($file);
+        }
+    }
+
+    public static function download_job_segment(string $remotejobid, int $index, string $destination): void {
+        if (!preg_match('/\A[a-f0-9]{16,64}\z/D', $remotejobid) || $index < 0 || $index >= 120) {
+            throw new \moodle_exception('narrationnotfound', 'local_microlearning');
+        }
+        $file = fopen($destination, 'w+b');
+        if ($file === false) {
+            throw new \moodle_exception('speechgenerationfailed', 'local_microlearning');
+        }
+        try {
+            self::request('/v1/jobs/' . $remotejobid . '/segments/' . $index, null, 180, null, $file);
             self::validate_wav_file($file);
         } finally {
             fclose($file);
@@ -209,7 +254,7 @@ class speech_client {
     }
 
     private static function is_internal_host(string $host): bool {
-        if (in_array($host, ['127.0.0.1', '[::1]', 'localhost'], true)) {
+        if (in_array($host, ['127.0.0.1', '[::1]', 'localhost', 'host.docker.internal'], true)) {
             return true;
         }
         if (preg_match('/\A[a-z0-9][a-z0-9-]{0,62}\z/i', $host) === 1) {

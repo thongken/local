@@ -22,6 +22,7 @@ class narration_service {
     ];
 
     private const ENGINE_JOB_PREFIX = 'engine_job_';
+    private const ENGINE_PROGRESS_PREFIX = 'engine_prog_';
     private const PERMANENT_ERRORS = [
         'scriptlimit', 'voicenotfound', 'voiceformat', 'speechauth', 'speechurlinvalid',
         'narrationwavlimit', 'speechgenerationfailed',
@@ -147,6 +148,8 @@ class narration_service {
         int $userid,
         \stdClass $data,
         ?int $autopublishsection = null,
+        ?array $deckslides = null,
+        string $draftkey = '',
     ): int {
         global $DB;
         $title = trim($data->title);
@@ -178,6 +181,10 @@ class narration_service {
                 'title' => $title, 'script' => $script, 'voiceid' => $voiceid, 'preset' => $preset,
                 'status' => 'queued', 'errorcode' => '', 'timecreated' => time(), 'timemodified' => time(),
             ]);
+            if ($deckslides !== null && count($deckslides) > 0) {
+                $context = \context_course::instance($courseid);
+                slide_deck::save_job_deck($context, $userid, $id, $draftkey, $deckslides);
+            }
             if ($autopublishsection !== null) {
                 course_publisher::set_auto_publish_section($id, $autopublishsection);
             }
@@ -219,6 +226,7 @@ class narration_service {
                 }
                 $transaction = $DB->start_delegated_transaction();
                 self::set_remote_job_id($id, null);
+                self::set_job_progress($id, null);
                 self::set_status($id, 'queued');
                 self::queue_task($id);
                 $transaction->allow_commit();
@@ -250,7 +258,9 @@ class narration_service {
             $storage = get_file_storage();
             $storage->delete_area_files($context->id, 'local_microlearning', self::AUDIO_AREA, $id);
             $storage->delete_area_files($context->id, 'local_microlearning', course_publisher::PUBLISHED_AREA, $id);
+            slide_deck::delete_job_deck($context->id, $id);
             self::set_remote_job_id($id, null);
+            self::set_job_progress($id, null);
             course_publisher::clear_job_publish_meta($id);
             $DB->delete_records(self::JOBS, ['id' => $id]);
             $transaction->allow_commit();
@@ -278,6 +288,7 @@ class narration_service {
             return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
         }
         $wav = null;
+        $segpaths = [];
         try {
             $job = $DB->get_record(self::JOBS, ['id' => $id]);
             if (!$job) {
@@ -297,6 +308,7 @@ class narration_service {
             if (!$context || !$user || $user->deleted || $user->suspended ||
                     !has_capability(narration_workspace::CAPABILITY, $context, $job->userid)) {
                 self::set_remote_job_id($id, null);
+                self::set_job_progress($id, null);
                 self::set_status($id, 'failed', 'narrationpermission');
                 return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
             }
@@ -308,9 +320,20 @@ class narration_service {
                     self::set_status($id, 'failed', 'voicenotfound');
                     return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
                 }
+                $deck = slide_deck::load_deck($context, $id, slide_deck::DECK_AREA);
+                $segments = null;
+                if ($deck && !empty($deck['slides'])) {
+                    $segments = array_map(
+                        static fn($s) => trim((string)($s['script'] ?? '')),
+                        $deck['slides']
+                    );
+                }
                 try {
-                    $remoteid = speech_client::create_job($job->script, $job->preset, $sample);
+                    $remoteid = speech_client::create_job($job->script, $job->preset, $sample, $segments);
                     self::set_remote_job_id($id, $remoteid);
+                    if ($segments !== null) {
+                        self::set_job_progress($id, ['done' => 0, 'total' => count($segments)]);
+                    }
                     self::set_status($id, 'running');
                 } catch (\moodle_exception $error) {
                     if (in_array($error->errorcode, self::PERMANENT_ERRORS, true)) {
@@ -326,15 +349,20 @@ class narration_service {
                 if ($error->errorcode === 'narrationnotfound') {
                     // Speech service restarted while job was active; re-queue cleanly.
                     self::set_remote_job_id($id, null);
+                    self::set_job_progress($id, null);
                     self::set_status($id, 'queued');
                 } else if (in_array($error->errorcode, self::PERMANENT_ERRORS, true)) {
                     self::set_remote_job_id($id, null);
+                    self::set_job_progress($id, null);
                     self::set_status($id, 'failed', $error->errorcode);
                 }
                 return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
             }
 
             if ($state['status'] === 'queued' || $state['status'] === 'running') {
+                if (!empty($state['progress'])) {
+                    self::set_job_progress($id, $state['progress']);
+                }
                 if ($job->status !== 'running') {
                     self::set_status($id, 'running');
                 }
@@ -343,28 +371,45 @@ class narration_service {
 
             if ($state['status'] === 'failed') {
                 self::set_remote_job_id($id, null);
+                self::set_job_progress($id, null);
                 self::set_status($id, 'failed', $state['error'] ?: 'speechgenerationfailed');
                 speech_client::delete_job($remoteid);
                 return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
             }
 
             if ($state['status'] === 'done') {
-                $wav = make_request_directory() . '/narration.wav';
+                $reqdir = make_request_directory();
+                $wav = $reqdir . '/narration.wav';
                 try {
                     speech_client::download_job_audio($remoteid, $wav);
+                    foreach ($state['timings'] as $timing) {
+                        if (!is_array($timing) || empty($timing['has_audio'])) {
+                            continue;
+                        }
+                        $segidx = (int)($timing['index'] ?? -1);
+                        if ($segidx < 0) {
+                            continue;
+                        }
+                        $segdest = $reqdir . '/slide_' . ($segidx + 1) . '.wav';
+                        speech_client::download_job_segment($remoteid, $segidx, $segdest);
+                        $segpaths[$segidx] = $segdest;
+                    }
                 } catch (\moodle_exception $error) {
                     if ($error->errorcode === 'narrationnotfound') {
                         self::set_remote_job_id($id, null);
+                        self::set_job_progress($id, null);
                         self::set_status($id, 'queued');
                     } else if (in_array($error->errorcode, self::PERMANENT_ERRORS, true)) {
                         self::set_remote_job_id($id, null);
+                        self::set_job_progress($id, null);
                         self::set_status($id, 'failed', $error->errorcode);
                     }
                     return $DB->get_record(self::JOBS, ['id' => $id]) ?: null;
                 }
 
-                $stored = self::store_completed_wav($context, $job, $wav);
+                $stored = self::store_completed_wav($context, $job, $wav, $state['timings'], $segpaths);
                 self::set_remote_job_id($id, null);
+                self::set_job_progress($id, null);
                 speech_client::delete_job($remoteid);
                 if ($stored) {
                     $updated = $DB->get_record(self::JOBS, ['id' => $id]);
@@ -378,6 +423,11 @@ class narration_service {
         } finally {
             if ($wav !== null && is_file($wav)) {
                 unlink($wav);
+            }
+            foreach ($segpaths as $path) {
+                if (is_file($path)) {
+                    unlink($path);
+                }
             }
             $lock->release();
         }
@@ -447,7 +497,9 @@ class narration_service {
                 $jobid = (int)$id;
                 $storage->delete_area_files($contextid, 'local_microlearning', self::AUDIO_AREA, $jobid);
                 $storage->delete_area_files($contextid, 'local_microlearning', course_publisher::PUBLISHED_AREA, $jobid);
+                slide_deck::delete_job_deck($contextid, $jobid);
                 self::set_remote_job_id($jobid, null);
+                self::set_job_progress($jobid, null);
                 course_publisher::clear_job_publish_meta($jobid);
             }
             $DB->delete_records(self::JOBS, $conditions);
@@ -536,7 +588,13 @@ class narration_service {
         return $file ? $file->get_content() : false;
     }
 
-    private static function store_completed_wav(\context_course $context, \stdClass $job, string $wav): bool {
+    private static function store_completed_wav(
+        \context_course $context,
+        \stdClass $job,
+        string $wav,
+        array $timings = [],
+        array $segpaths = [],
+    ): bool {
         global $DB;
         $storage = get_file_storage();
         // Privacy requests and course removal can delete the job during synthesis.
@@ -552,6 +610,9 @@ class narration_service {
                 self::file_record($context->id, (int)$job->userid, self::AUDIO_AREA, (int)$job->id, self::AUDIO_FILENAME),
                 $wav
             );
+            if ($timings || $segpaths) {
+                slide_deck::save_job_segment_audios($context, (int)$job->userid, (int)$job->id, $timings, $segpaths);
+            }
             self::set_status((int)$job->id, 'done');
             $transaction->allow_commit();
             return true;
@@ -562,6 +623,24 @@ class narration_service {
             throw $error;
         } finally {
             $workspace->release();
+        }
+    }
+
+    /** @return ?array{done: int, total: int} */
+    public static function get_job_progress(int $id): ?array {
+        $raw = get_config('local_microlearning', self::ENGINE_PROGRESS_PREFIX . $id);
+        if (!is_string($raw) || !preg_match('/\A(\d+)\/(\d+)\z/', trim($raw), $m)) {
+            return null;
+        }
+        return ['done' => (int)$m[1], 'total' => (int)$m[2]];
+    }
+
+    private static function set_job_progress(int $id, ?array $progress): void {
+        $key = self::ENGINE_PROGRESS_PREFIX . $id;
+        if ($progress === null || empty($progress['total'])) {
+            unset_config($key, 'local_microlearning');
+        } else {
+            set_config($key, ((int)$progress['done']) . '/' . ((int)$progress['total']), 'local_microlearning');
         }
     }
 

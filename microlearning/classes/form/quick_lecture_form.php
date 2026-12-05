@@ -30,7 +30,7 @@ class quick_lecture_form extends \moodleform {
         $form->setType('title', PARAM_TEXT);
 
         $form->addElement('filepicker', 'document', get_string('narrationdocument', 'local_microlearning'), null, [
-            'accepted_types' => array_map(static fn($kind) => '.' . $kind, speech_client::DOCUMENT_FORMATS),
+            'accepted_types' => ['.pptx', '.pdf'],
             'maxbytes' => speech_client::MAX_DOCUMENT_BYTES,
         ]);
         $form->addRule('document', null, 'required', null, 'client');

@@ -304,3 +304,84 @@ class SpeechApiTest(unittest.TestCase):
                 time.sleep(0.05)
             self.assertEqual(status, "done")
             self.client.delete(f"/v1/jobs/{j3}", headers=self.headers)
+
+    def test_segmented_job_synthesizes_individual_slides_and_combined_audio(self):
+        class SegmentModel:
+            sample_rate = 24_000
+
+            def infer_stream(self, text, **kwargs):
+                frames = 480 if "một" in text else 720
+                yield np.full(frames, 0.3, dtype=np.float32)
+
+        with patch.object(speech, "model", SegmentModel()):
+            created = self.client.post(
+                "/v1/jobs",
+                headers=self.headers,
+                json={"segments": ["Giảng slide một.", "", "Giảng slide ba."], "voice": "Adam"},
+            )
+            self.assertEqual(created.status_code, 200)
+            self.assertEqual(created.json()["segment_count"], 3)
+            job_id = created.json()["job_id"]
+            data = {}
+            for _ in range(50):
+                poll = self.client.get(f"/v1/jobs/{job_id}", headers=self.headers)
+                self.assertEqual(poll.status_code, 200)
+                data = poll.json()
+                if data["status"] in ("done", "failed"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(data["status"], "done")
+            self.assertEqual(data["progress"], {"done": 3, "total": 3})
+            self.assertEqual(len(data["timings"]), 3)
+            self.assertTrue(data["timings"][0]["has_audio"])
+            self.assertFalse(data["timings"][1]["has_audio"])
+            self.assertTrue(data["timings"][2]["has_audio"])
+
+            seg0 = self.client.get(f"/v1/jobs/{job_id}/segments/0", headers=self.headers)
+            seg1 = self.client.get(f"/v1/jobs/{job_id}/segments/1", headers=self.headers)
+            seg2 = self.client.get(f"/v1/jobs/{job_id}/segments/2", headers=self.headers)
+            full = self.client.get(f"/v1/jobs/{job_id}/audio", headers=self.headers)
+            self.assertEqual((seg0.status_code, seg1.status_code, seg2.status_code, full.status_code), (200, 404, 200, 200))
+            with wave.open(io.BytesIO(seg0.content), "rb") as w0, wave.open(io.BytesIO(seg2.content), "rb") as w2:
+                self.assertEqual(w0.getnframes(), 480)
+                self.assertEqual(w2.getnframes(), 720)
+            self.client.delete(f"/v1/jobs/{job_id}", headers=self.headers)
+
+    def test_extract_pdf_with_render_images(self):
+        pdf = PdfWriter()
+        page = pdf.add_blank_page(640, 360)
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })}),
+        })
+        source = DecodedStreamObject()
+        source.set_data(b"BT /F1 24 Tf 40 200 Td (Slide 1 Title) Tj ET")
+        page.replace_contents(source)
+        buffer = io.BytesIO()
+        pdf.write(buffer)
+        result = self.client.post(
+            "/v1/documents/extract",
+            headers=self.headers,
+            json={"kind": "pdf", "content": base64.b64encode(buffer.getvalue()).decode(), "render_images": True},
+        )
+        self.assertEqual(result.status_code, 200)
+        slide = result.json()["slides"][0]
+        self.assertEqual(slide["text"], "Slide 1 Title")
+        self.assertIn("image", slide)
+        self.assertIn("image_mime", slide)
+        if slide["image"]:
+            decoded = base64.b64decode(slide["image"])
+            self.assertTrue(decoded.startswith(b"\x89PNG") or decoded.startswith(b"\xff\xd8\xff"))
+
+    def test_long_txt_without_separators_auto_splits_into_cards(self):
+        para1 = "Phần 1: Khái niệm cơ bản\n" + ("Đây là nội dung giải thích chi tiết về tiến trình. " * 20)
+        para2 = "Phần 2: Cơ chế lập lịch\n" + ("Hệ điều hành điều phối CPU theo nhiều thuật toán khác nhau. " * 20)
+        result = self.extract("txt", (para1 + "\n\n" + para2).encode("utf-8"))
+        self.assertEqual(result.status_code, 200)
+        slides = result.json()["slides"]
+        self.assertGreaterEqual(len(slides), 2)
+        self.assertEqual(slides[0]["title"], "Phần 1: Khái niệm cơ bản")
+        self.assertEqual(slides[1]["title"], "Phần 2: Cơ chế lập lịch")

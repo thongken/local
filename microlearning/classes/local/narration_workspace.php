@@ -10,8 +10,7 @@ class narration_workspace {
 
     private const PAGES = [
         'quick_lecture' => 'narrationquick',
-        'import_content' => 'narrationimport',
-        'narration' => 'narrationcreate',
+        'narration' => 'narrationjobs',
         'voices' => 'narrationvoices',
     ];
 
