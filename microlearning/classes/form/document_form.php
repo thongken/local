@@ -13,7 +13,7 @@ class document_form extends \moodleform {
         $form->addElement('text', 'title', get_string('narrationtitle', 'local_microlearning'), ['maxlength' => 200]);
         $form->setType('title', PARAM_TEXT);
         $form->addElement('filepicker', 'document', get_string('narrationdocument', 'local_microlearning'), null, [
-            'accepted_types' => ['.pptx', '.pdf', '.txt'],
+            'accepted_types' => array_map(static fn($kind) => '.' . $kind, speech_client::DOCUMENT_FORMATS),
             'maxbytes' => speech_client::MAX_DOCUMENT_BYTES,
         ]);
         $form->addRule('document', null, 'required', null, 'client');

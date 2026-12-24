@@ -8,8 +8,8 @@ if ($hassiteconfig) {
         'local_microlearning/narrationserviceurl',
         get_string('speechurl', 'local_microlearning'),
         get_string('speechurl_desc', 'local_microlearning'),
-        'http://127.0.0.1:8010',
-        PARAM_URL
+        '',
+        PARAM_RAW_TRIMMED
     ));
     $settings->add(new admin_setting_configpasswordunmask(
         'local_microlearning/narrationservicetoken',
