@@ -41,6 +41,28 @@ if ($hassiteconfig) {
         PARAM_TEXT
     ));
 
+    $settings->add(new admin_setting_configcheckbox(
+        'local_pdfquiz/enableverify',
+        get_string('setting_enableverify', 'local_pdfquiz'),
+        get_string('setting_enableverify_desc', 'local_pdfquiz'),
+        0
+    ));
+
+    $settings->add(new admin_setting_configtext(
+        'local_pdfquiz/verifymodel',
+        get_string('setting_verifymodel', 'local_pdfquiz'),
+        get_string('setting_verifymodel_desc', 'local_pdfquiz'),
+        'gemini/gemini-3.8-flash',
+        PARAM_TEXT
+    ));
+
+    $settings->add(new admin_setting_configpasswordunmask(
+        'local_pdfquiz/verifyapikey',
+        get_string('setting_verifyapikey', 'local_pdfquiz'),
+        get_string('setting_verifyapikey_desc', 'local_pdfquiz'),
+        ''
+    ));
+
     $settings->add(new admin_setting_configtext(
         'local_pdfquiz/maxfilesize',
         get_string('setting_maxfilesize', 'local_pdfquiz'),

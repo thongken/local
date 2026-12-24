@@ -58,6 +58,12 @@ from src.ai_router import (
     refine_summary_and_quiz,
     verify_and_repair_quiz_batch,
 )
+from src.verifier import (
+    DEFAULT_VERIFY_MODEL,
+    summarize as summarize_verification,
+    verify_and_repair,
+    verify_questions,
+)
 
 app = FastAPI(title="Process-PDF Service for Moodle local_pdfquiz", version="1.0.0")
 
@@ -260,6 +266,17 @@ def _balanced_text(segments: list[dict], limit: int = 12000) -> str:
     return "\n\n".join(excerpts)
 
 
+def _verify_settings(verify: int, verify_model: str, verify_api_key: str, gemini_key: str) -> Optional[dict]:
+    """Resolve the second-model settings, or None when verification is disabled."""
+    if not verify:
+        return None
+    model = (verify_model or "").strip() or os.getenv("PDFQUIZ_VERIFY_MODEL", DEFAULT_VERIFY_MODEL)
+    key = (verify_api_key or "").strip()
+    if not key and model.lower().startswith(("gemini/", "vertex_ai/")):
+        key = gemini_key
+    return {"model": model, "api_key": key}
+
+
 @app.get("/health")
 def health() -> dict:
     return {
@@ -269,6 +286,7 @@ def health() -> dict:
         "default_model": os.getenv("PDFQUIZ_MODEL", TEXT_MODEL),
         "has_env_api_key": bool(os.getenv("GEMINI_API_KEY", "").strip()),
         "has_tesseract_ocr": bool(HAS_TESSERACT),
+        "verify_model": os.getenv("PDFQUIZ_VERIFY_MODEL", DEFAULT_VERIFY_MODEL),
     }
 
 
@@ -292,6 +310,9 @@ async def process_pdf_endpoint(
     bloom_levels: str = Form(""),
     skill_ids: str = Form(""),
     enable_quality_check: int = Form(0),
+    verify: int = Form(0),
+    verify_model: str = Form(""),
+    verify_api_key: str = Form(""),
 ) -> dict:
     if num_questions < 1 or num_questions > 30:
         raise HTTPException(status_code=400, detail="num_questions must be between 1 and 30.")
@@ -343,6 +364,9 @@ async def process_pdf_endpoint(
             bloom_levels=bloom_levels,
             skill_ids=skill_ids,
             enable_quality_check=enable_quality_check,
+            verify=verify,
+            verify_model=verify_model,
+            verify_api_key=verify_api_key,
             start_time=start_time,
         )
     finally:
@@ -374,6 +398,9 @@ def _process_pdf_sync(
     bloom_levels: str,
     skill_ids: str,
     enable_quality_check: int,
+    verify: int,
+    verify_model: str,
+    verify_api_key: str,
     start_time: float,
 ) -> dict:
 
@@ -589,6 +616,8 @@ def _process_pdf_sync(
             for slot in slots:
                 slot["segment_index"] = index
         segments_out: list[dict] = []
+        verifier = _verify_settings(verify, verify_model, verify_api_key, effective_key)
+        regenerated_total = 0
         for idx, seg in enumerate(grouped_segments):
             qcount = plan[idx] if idx < len(plan) else 0
             seg_blueprint = blueprint_slices[idx] if idx < len(blueprint_slices) else []
@@ -676,6 +705,46 @@ def _process_pdf_sync(
                 if count_here:
                     seg["quiz"] = verified_qs[cursor : cursor + count_here]
                     cursor += count_here
+        # Check the final questions after the optional CodeLit/Bloom quality gate.
+        if verifier:
+            for idx, (segment, source_segment, segment_blueprint) in enumerate(
+                zip(segments_out, grouped_segments, blueprint_slices), start=1,
+            ):
+                if not segment["quiz"]:
+                    continue
+                source_text = source_segment["text"]
+                existing = [question["question"] for question in segment["quiz"]]
+                lecture = output_type == "lecture"
+
+                def regenerate(failed_slots: list[int]) -> list[dict]:
+                    retry_blueprint = [segment_blueprint[slot] for slot in failed_slots]
+                    count = len(failed_slots)
+                    request = _question_request(clean_user_message, count, existing)
+                    kwargs = dict(
+                        model=effective_model, api_key=effective_key,
+                        blueprint=retry_blueprint, user_message=request,
+                    )
+                    raw = (generate_lecture_quiz(source_text, **kwargs) if lecture
+                           else generate_quiz(source_text, num_questions=count, **kwargs))
+                    existing_keys = {" ".join(question.casefold().split()) for question in existing}
+                    replacements = []
+                    for question in _normalize_quiz_items(raw, lecture=lecture):
+                        key = " ".join(question["question"].casefold().split())
+                        if key not in existing_keys:
+                            replacements.append(question)
+                            existing_keys.add(key)
+                    return apply_blueprint_defaults(replacements[:count], retry_blueprint, source_ref={
+                        "segment_index": idx,
+                        "page_start": segment["page_start"],
+                        "page_end": segment["page_end"],
+                    })
+
+                segment["quiz"], regenerated = verify_and_repair(
+                    source_text, segment["quiz"], None, model=verifier["model"],
+                    api_key=verifier["api_key"], regenerate_for_slots=regenerate,
+                )
+                regenerated_total += regenerated
+
         assessment_meta = summarize_assessment_meta(segments_out, assessment_cfg, quality_gate_tier, global_blueprint)
 
         covered_pages = set()
@@ -719,6 +788,9 @@ def _process_pdf_sync(
                 },
                 "assessment_meta": assessment_meta,
                 "user_message": (user_message or "").strip()[:1000],
+                **({"verification": summarize_verification(
+                    [seg["quiz"] for seg in segments_out], verifier["model"], effective_model, regenerated_total,
+                )} if verifier else {}),
             },
         }
 
@@ -763,6 +835,9 @@ class RefineRequest(BaseModel):
     model: str = ""
     api_key: str = ""
     output_type: str = "quiz"
+    verify: int = 0
+    verify_model: str = ""
+    verify_api_key: str = ""
 
 
 def _refine_blueprint(meta: dict, previous_segments: list, config: dict, count: int | None) -> list[dict]:
@@ -803,9 +878,20 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
     start_time = time.time()
     is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
 
+    # Verification badges from a previous round are noise for the refining prompt.
+    prompt_content = {
+        **req.content,
+        "segments": [
+            {**seg, "quiz": [{k: v for k, v in q.items() if k != "verification"} for q in seg.get("quiz", []) if isinstance(q, dict)]}
+            if isinstance(seg, dict) and isinstance(seg.get("quiz"), list) else seg
+            for seg in (req.content.get("segments") or [])
+        ],
+    }
+    prompt_content.pop("verification", None)
+
     raw = refine_summary_and_quiz(
         source_text=req.extracted_text,
-        current_content=req.content,
+        current_content=prompt_content,
         feedback=req.feedback,
         num_questions=req.num_questions,
         model=effective_model,
@@ -914,6 +1000,19 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
             if cnt:
                 seg["quiz"] = verified_qs[cursor : cursor + cnt]
                 cursor += cnt
+    verification = None
+    verifier = _verify_settings(req.verify, req.verify_model, req.verify_api_key, effective_key)
+    if verifier:
+        # Refinement keeps only the full extracted text, not the per-segment text,
+        # so each segment is checked against the whole source (larger window).
+        for segment in segments_out:
+            segment["quiz"], _ = verify_and_repair(
+                req.extracted_text, segment["quiz"], lambda _count: [],
+                model=verifier["model"], api_key=verifier["api_key"], source_limit=80000,
+            )
+        verification = summarize_verification(
+            [segment["quiz"] for segment in segments_out], verifier["model"], effective_model, 0,
+        )
     assessment_meta = summarize_assessment_meta(segments_out, refine_cfg, refine_gate, bp)
 
     return {
@@ -925,6 +1024,7 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
             },
             "segments": segments_out,
             "assessment_meta": assessment_meta,
+            **({"verification": verification} if verification else {}),
         },
     }
 
@@ -999,6 +1099,51 @@ def adaptive_quiz_endpoint(req: AdaptiveQuizRequest) -> dict:
         "weak_blooms": cfg["weak_blooms"],
         "questions": qs,
         "assessment_meta": assessment_meta,
+    }
+
+
+class VerifyRequest(BaseModel):
+    """On-demand cross-check of an already generated quiz (no regeneration, nothing is rewritten)."""
+    content: dict
+    # One source text per segment (e.g. the transcript of each audio part). When a segment has no
+    # entry, `extracted_text` (whole document) is used instead.
+    sources: list[str] = Field(default_factory=list)
+    extracted_text: str = ""
+    model: str = ""  # generator model, only used to warn when the verifier is the same model
+    api_key: str = ""
+    verify_model: str = ""
+    verify_api_key: str = ""
+
+
+@app.post("/api/v1/verify-quiz")
+def verify_quiz_endpoint(req: VerifyRequest) -> dict:
+    gemini_key = (req.api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    verifier = _verify_settings(1, req.verify_model, req.verify_api_key, gemini_key)
+    segments = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
+    if not segments:
+        raise HTTPException(status_code=400, detail="Content has no segments to verify.")
+    start_time = time.time()
+    verified_segments = []
+    for index, segment in enumerate(segments):
+        quiz = segment.get("quiz") if isinstance(segment, dict) and isinstance(segment.get("quiz"), list) else []
+        clean = [{k: v for k, v in q.items() if k != "verification"} for q in quiz if isinstance(q, dict)]
+        if not clean:
+            verified_segments.append(segment)
+            continue
+        source = req.sources[index] if index < len(req.sources) and req.sources[index].strip() else req.extracted_text
+        if not source.strip():
+            raise HTTPException(status_code=400, detail=f"No source text for segment {index + 1}.")
+        verdicts = verify_questions(
+            source, clean, model=verifier["model"], api_key=verifier["api_key"], source_limit=80000,
+        )
+        verified_segments.append({**segment, "quiz": [{**q, "verification": v} for q, v in zip(clean, verdicts)]})
+    summary = summarize_verification(
+        [seg.get("quiz", []) for seg in verified_segments if isinstance(seg, dict)],
+        verifier["model"], (req.model or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)), 0,
+    )
+    return {
+        "processing_time_seconds": round(time.time() - start_time, 2),
+        "content": {**req.content, "segments": verified_segments, "verification": summary},
     }
 
 
