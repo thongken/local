@@ -42,7 +42,7 @@ async function chooser({pluginAvailable = true} = {}) {
     }
     return dependencies[name] || {};
   }
-  const code = readFileSync(new URL('../../../../course/format/amd/build/local/activitychooser/dialogue.min.js', import.meta.url), 'utf8');
+  const code = readFileSync(new URL('../../moodle-core/public/course/format/amd/build/local/activitychooser/dialogue.min.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, {window, URL, console,
     define(name, deps, factory) {
       const module = {exports: {}};

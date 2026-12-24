@@ -35,25 +35,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $courseid = optional_param('courseid', 0, PARAM_INT);
     $groupid = optional_param('groupid', 0, PARAM_INT);
     $rev = required_param('revision', PARAM_INT);
-    $segs = optional_param_array('seg', [], PARAM_TEXT);
+    $segs = is_array($_POST['seg'] ?? null) ? $_POST['seg'] : [];
 
     $new = $content;
     $new['summary']['short_summary'] = trim(optional_param('short_summary', '', PARAM_TEXT));
     $lines = preg_split('/\R/', optional_param('main_points', '', PARAM_TEXT));
     $new['summary']['main_points'] = array_values(array_filter(array_map('trim', $lines), 'strlen'));
     foreach (array_keys($new['segments']) as $i) {
-        $in = $segs[$i] ?? [];
-        $new['segments'][$i]['segment_summary'] = trim($in['summary'] ?? '');
+        $in = is_array($segs[$i] ?? null) ? $segs[$i] : [];
+        $new['segments'][$i]['segment_summary'] = trim(clean_param((string)($in['summary'] ?? ''), PARAM_TEXT));
         foreach (array_keys($new['segments'][$i]['quiz'] ?? []) as $j) {
-            $qi = $in['q'][$j] ?? [];
-            $opts = array_map('trim', array_values($qi['o'] ?? []));
-            $new['segments'][$i]['quiz'][$j] = [
-                'question' => trim($qi['t'] ?? ''),
+            $qi = is_array($in['q'][$j] ?? null) ? $in['q'][$j] : [];
+            $rawopts = is_array($qi['o'] ?? null) ? array_values($qi['o']) : [];
+            $opts = array_map(static fn($option) => trim(clean_param((string)$option, PARAM_TEXT)), $rawopts);
+            $existingq = is_array($new['segments'][$i]['quiz'][$j] ?? null) ? $new['segments'][$i]['quiz'][$j] : [];
+            $updatedq = array_merge($existingq, [
+                'question' => trim(clean_param((string)($qi['t'] ?? ''), PARAM_TEXT)),
                 'options' => $opts,
                 'correct_answer' => $opts[(int)($qi['c'] ?? 0)] ?? '',
-                'explanation' => trim($qi['e'] ?? ''),
-            ];
+                'explanation' => trim(clean_param((string)($qi['e'] ?? ''), PARAM_TEXT)),
+            ]);
+            if (class_exists(\local_pdfquiz\local\assessment_framework::class)) {
+                $updatedq = \local_pdfquiz\local\assessment_framework::invalidate_quality_on_edit($existingq, $updatedq);
+            }
+            $new['segments'][$i]['quiz'][$j] = $updatedq;
         }
+    }
+    if (class_exists(\local_pdfquiz\local\assessment_framework::class)) {
+        \local_pdfquiz\local\assessment_framework::refresh_summary_after_edit($new);
     }
 
     if ($vis === visibility::GROUP) {

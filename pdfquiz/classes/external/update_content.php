@@ -7,6 +7,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
+use local_pdfquiz\local\assessment_framework;
 use local_pdfquiz\local\content_validator;
 
 class update_content extends external_api {
@@ -46,7 +47,8 @@ class update_content extends external_api {
             throw new \invalid_parameter_exception('Invalid data: ' . implode(', ', array_slice($errors, 0, 5)));
         }
         $item->title = $title;
-        $item->content = json_encode($decoded, JSON_UNESCAPED_UNICODE);
+        $original = content_validator::decode($item->content) ?? [];
+        $item->content = json_encode(assessment_framework::apply_content_edit($original, $decoded), JSON_UNESCAPED_UNICODE);
         $item->revision = (int)$item->revision + 1;
         $item->timemodified = time();
         $DB->update_record('local_pdfquiz_items', $item);

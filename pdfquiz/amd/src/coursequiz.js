@@ -1,5 +1,5 @@
 /** Teacher course PDF-to-Quiz frontend controller with AI preview & refinement before saving to Moodle. */
-define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/pdf_files'], function(Ajax, Str, LectureEditor, PdfFiles) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/pdf_files', 'local_pdfquiz/assessment_ui'], function(Ajax, Str, LectureEditor, PdfFiles, AssessmentUI) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -63,8 +63,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             const apiKeyBlock = cfg.allowUserKey
                 ? `<div class="mb-3">
                         <label class="form-label fw-bold" for="pq-apikey">${escapeHtml(S.geminiapikey)}</label>
-                        <input type="password" id="pq-apikey" class="form-control" value="${escapeHtml(savedKey)}"
-                               placeholder="${escapeHtml(S.apikeyplaceholder)}" autocomplete="off">
+                        <input type="password" id="pq-apikey" name="pq_gemini_key_override" class="form-control" value="${escapeHtml(savedKey)}"
+                               placeholder="${escapeHtml(S.apikeyplaceholder)}" autocomplete="new-password" data-lpignore="true" readonly>
                         ${cfg.hasSystemKey ? `<div class="form-text text-success">${escapeHtml(S.apikeysystemconfigured)}</div>` : ''}
                         <div class="form-check mt-2">
                             <input class="form-check-input" type="checkbox" id="pq-remember" ${savedKey ? 'checked' : ''}>
@@ -94,6 +94,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                                     <input type="number" id="pq-count" class="form-control" min="1" max="30" value="5" required>
                                 </div>
                             </div>`}
+
+                            ${AssessmentUI.renderSelectorHtml('pq')}
 
                             <div class="mb-3">
                                 <label class="form-label fw-bold d-block">${escapeHtml(S.pdfsource)}</label>
@@ -155,6 +157,11 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             const fileEl = root.querySelector('#pq-file');
             const courseSelectEl = root.querySelector('#pq-course-file');
             const apiKeyEl = root.querySelector('#pq-apikey');
+            if (apiKeyEl) {
+                const unlockKey = () => apiKeyEl.removeAttribute('readonly');
+                apiKeyEl.addEventListener('focus', unlockKey, {once: true});
+                apiKeyEl.addEventListener('pointerdown', unlockKey, {once: true});
+            }
             const rememberEl = root.querySelector('#pq-remember');
             const pageFromEl = root.querySelector('#pq-pagefrom');
             const pageToEl = root.querySelector('#pq-pageto');
@@ -172,6 +179,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             modeCourse.addEventListener('change', syncMode);
 
             const readPdfFiles = PdfFiles.bind(fileEl, cfg, S, titleEl);
+            const readAssessment = AssessmentUI.bindSelector(root, 'pq');
             courseSelectEl.addEventListener('change', () => {
                 if (!titleEl.value.trim() && courseSelectEl.value) {
                     const found = sources.find(s => String(s.id) === String(courseSelectEl.value));
@@ -281,6 +289,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         }).join('');
                         qsHtml += `
                             <div class="border rounded p-3 mb-2">
+                                ${AssessmentUI.renderQuestionBadgesHtml(q)}
                                 <h6>${j + 1}. ${escapeHtml(q.question)}</h6>
                                 <ol type="A">${optsHtml}</ol>
                                 <p class="text-muted small mb-0"><strong>${escapeHtml(S.explanation)}:</strong> ${escapeHtml(q.explanation || '')}</p>
@@ -332,6 +341,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         </div>
                     </div>
 
+                    ${AssessmentUI.renderSummaryHtml(content)}
                     ${showSummary ? `<div class="card mb-3">
                         <div class="card-body">
                             <h5>${escapeHtml(S.summary)}</h5>
@@ -545,6 +555,15 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                     }
                     fd.append('outputtype', cfg.outputType || 'quiz');
                     fd.append('message', (root.querySelector('#pq-message')?.value || '').trim());
+                    const assess = readAssessment();
+                    fd.append('assessment_preset', assess.preset);
+                    if (assess.bloomLevels.length) {
+                        fd.append('bloom_levels', assess.bloomLevels.join(','));
+                    }
+                    if (assess.skillIds.length) {
+                        fd.append('skill_ids', assess.skillIds.join(','));
+                    }
+                    fd.append('enable_quality_check', assess.qualityCheck ? '1' : '0');
 
                     const resp = await fetch(cfg.prepareUrl, {
                         method: 'POST',

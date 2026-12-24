@@ -65,6 +65,7 @@ class quiz_creator {
                 if (!empty($saved->errors) || !empty($saved->error)) {
                     throw new \moodle_exception('quizsavefailed', 'local_pdfquiz');
                 }
+                assessment_framework::tag_question((int)$saved->id, $context, $question);
                 quiz_add_quiz_question($saved->id, $quiz, 0, 1);
             }
             $quizobj = \mod_quiz\quiz_settings::create($quiz->id);
@@ -125,10 +126,12 @@ class quiz_creator {
             'correctfeedback' => $editor(''), 'partiallycorrectfeedback' => $editor(''), 'incorrectfeedback' => $editor(''),
             'answer' => [], 'fraction' => [], 'feedback' => [],
         ];
-        foreach ($question['options'] as $option) {
+        $optfeedback = is_array($question['option_explanations'] ?? null) ? array_values($question['option_explanations']) : [];
+        foreach (array_values($question['options']) as $optidx => $option) {
             $form->answer[] = $editor($option);
             $form->fraction[] = trim($option) === trim($question['correct_answer']) ? 1 : 0;
-            $form->feedback[] = $editor('');
+            $fb = isset($optfeedback[$optidx]) && is_string($optfeedback[$optidx]) ? trim($optfeedback[$optidx]) : '';
+            $form->feedback[] = $editor($fb);
         }
         return $form;
     }

@@ -41,6 +41,10 @@ class update_content extends external_api {
             throw new \invalid_parameter_exception('Invalid data: ' . implode(', ', array_slice($errors, 0, 5)));
         }
         $item->title = $title;
+        if (class_exists(\local_pdfquiz\local\assessment_framework::class)) {
+            $original = content_validator::decode($item->content) ?? [];
+            $decoded = \local_pdfquiz\local\assessment_framework::apply_content_edit($original, $decoded);
+        }
         $item->content = json_encode($decoded, JSON_UNESCAPED_UNICODE);
         $item->revision = $item->revision + 1;
         $item->timemodified = time();

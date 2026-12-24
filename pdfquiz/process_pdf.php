@@ -27,11 +27,18 @@ $outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
 if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
     throw new invalid_parameter_exception('Invalid output type.');
 }
+$assessmentpreset = trim(optional_param('assessment_preset', 'balanced', PARAM_ALPHANUMEXT));
+$bloomlevels = trim(optional_param('bloom_levels', '', PARAM_TEXT));
+$skillids = trim(optional_param('skill_ids', '', PARAM_TEXT));
+$qualitycheck = optional_param('enable_quality_check', 1, PARAM_INT);
 
 $maxbytes = min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes));
 $stored = $fileid > 0 ? pdf_source::user_accessible_file($fileid) : null;
 $files = pdf_source::prepare_files($_FILES['source'] ?? null, $stored, $maxbytes, optional_param('filecount', 0, PARAM_INT));
 $filenames = array_column($files, 'filename');
+
+// Release Moodle session lock before the long AI HTTP call so other tabs stay responsive.
+\core\session\manager::write_close();
 
 $ai = pdf_client::process_pdfs($files, $count, [
     'api_key' => $apikey,
@@ -39,6 +46,10 @@ $ai = pdf_client::process_pdfs($files, $count, [
     'page_from' => $pagefrom,
     'page_to' => $pageto,
     'output_type' => $outputtype,
+    'assessment_preset' => $assessmentpreset,
+    'bloom_levels' => $bloomlevels,
+    'skill_ids' => $skillids,
+    'enable_quality_check' => (bool)$qualitycheck,
 ]);
 
 $result = [
@@ -55,6 +66,7 @@ if ($outputtype === 'lecture') {
         throw new moodle_exception('lecturecardsunavailable', 'local_pdfquiz');
     }
     $result['lecturehtml'] = $html;
+    $result['extractedtext'] = (string)($ai['extracted_text'] ?? '');
 } else {
     $result += [
         'extractedtext' => (string)($ai['extracted_text'] ?? ''),

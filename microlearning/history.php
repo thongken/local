@@ -21,8 +21,8 @@ $PAGE->set_heading($title);
 $delete = optional_param('delete', 0, PARAM_INT);
 if ($delete && $_SERVER['REQUEST_METHOD'] === 'POST') {
     require_sesskey();
-    if ($islecture && class_exists(\local_pdfquiz\local\practice_progress::class)) {
-        \local_pdfquiz\local\practice_progress::delete_personal('audio', $delete, $USER->id);
+    if (class_exists(\local_pdfquiz\local\practice_progress::class)) {
+        \local_pdfquiz\local\practice_progress::delete_personal($islecture ? 'audio' : 'audioquiz', $delete, $USER->id);
     } else {
         $DB->delete_records('local_microlearning_items', ['id' => $delete] + $conditions);
     }

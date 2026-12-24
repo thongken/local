@@ -8,7 +8,7 @@ const pluginRoot = path.dirname(fileURLToPath(import.meta.url));
 
 // 1. Build plugin AMD modules (amd/src/*.js -> amd/build/*.min.js).
 mkdirSync(path.join(pluginRoot, 'amd/build'), {recursive: true});
-for (const name of ['quizchooser', 'coursequiz', 'personalpdf', 'pdf_files', 'lecture_legacy', 'lecture_editor', 'lecture_practice']) {
+for (const name of ['quizchooser', 'coursequiz', 'personalpdf', 'pdf_files', 'lecture_legacy', 'lecture_editor', 'lecture_practice', 'assessment_ui']) {
     const srcPath = path.join(pluginRoot, `amd/src/${name}.js`);
     const contents = readFileSync(srcPath, 'utf8')
         .replace('define([', `define('local_pdfquiz/${name}', [`);

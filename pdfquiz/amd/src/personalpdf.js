@@ -1,5 +1,5 @@
 /** Personal PDF tools for practice quizzes and lesson cards. */
-define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lecture_practice'], function(Ajax, Str, PdfFiles, Practice) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lecture_practice', 'local_pdfquiz/assessment_ui'], function(Ajax, Str, PdfFiles, Practice, AssessmentUI) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -49,8 +49,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
             const apiKeyBlock = cfg.allowUserKey
                 ? `<div class="mb-3">
                         <label class="form-label fw-bold" for="pp-apikey">${escapeHtml(S.geminiapikey)}</label>
-                        <input type="password" id="pp-apikey" class="form-control" value="${escapeHtml(savedKey)}"
-                               placeholder="${escapeHtml(S.apikeyplaceholder)}" autocomplete="off">
+                        <input type="password" id="pp-apikey" name="pp_gemini_key_override" class="form-control" value="${escapeHtml(savedKey)}"
+                               placeholder="${escapeHtml(S.apikeyplaceholder)}" autocomplete="new-password" data-lpignore="true" readonly>
                         ${cfg.hasSystemKey ? `<div class="form-text text-success">${escapeHtml(S.apikeysystemconfigured)}</div>` : ''}
                         <div class="form-check mt-2">
                             <input class="form-check-input" type="checkbox" id="pp-remember" ${savedKey ? 'checked' : ''}>
@@ -77,6 +77,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                                 </div>
                             </div>
                             `}
+
+                            ${AssessmentUI.renderSelectorHtml('pp')}
 
                             <div class="mb-3">
                                 <label class="form-label fw-bold d-block">${escapeHtml(S.pdfsource)}</label>
@@ -140,6 +142,11 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
             const fileEl = root.querySelector('#pp-file');
             const courseSelectEl = root.querySelector('#pp-course-file');
             const apiKeyEl = root.querySelector('#pp-apikey');
+            if (apiKeyEl) {
+                const unlockKey = () => apiKeyEl.removeAttribute('readonly');
+                apiKeyEl.addEventListener('focus', unlockKey, {once: true});
+                apiKeyEl.addEventListener('pointerdown', unlockKey, {once: true});
+            }
             const rememberEl = root.querySelector('#pp-remember');
             const pageFromEl = root.querySelector('#pp-pagefrom');
             const pageToEl = root.querySelector('#pp-pageto');
@@ -157,6 +164,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
             modeCourse.addEventListener('change', syncMode);
 
             const readPdfFiles = PdfFiles.bind(fileEl, cfg, S, titleEl);
+            const readAssessment = AssessmentUI.bindSelector(root, 'pp');
             courseSelectEl.addEventListener('change', () => {
                 if (titleEl && !titleEl.value.trim() && courseSelectEl.value) {
                     const found = sources.find(s => String(s.id) === String(courseSelectEl.value));
@@ -221,6 +229,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         const optsHtml = (q.options || []).map(o => `<li>${escapeHtml(o)}</li>`).join('');
                         qsHtml += `
                             <div class="border rounded p-3 mb-2">
+                                ${AssessmentUI.renderQuestionBadgesHtml(q)}
                                 <h6>${j + 1}. ${escapeHtml(q.question)}</h6>
                                 <ol type="A">${optsHtml}</ol>
                                 <details>
@@ -260,6 +269,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         </div>
                     </div>
 
+                    ${AssessmentUI.renderSummaryHtml(content)}
                     <div class="card mb-3 border-success">
                         <div class="card-body">
                             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
@@ -421,6 +431,15 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                     if (apiKey) {
                         fd.append('apikey', apiKey);
                     }
+                    const assess = readAssessment();
+                    fd.append('assessment_preset', assess.preset);
+                    if (assess.bloomLevels.length) {
+                        fd.append('bloom_levels', assess.bloomLevels.join(','));
+                    }
+                    if (assess.skillIds.length) {
+                        fd.append('skill_ids', assess.skillIds.join(','));
+                    }
+                    fd.append('enable_quality_check', assess.qualityCheck ? '1' : '0');
 
                     const resp = await fetch(cfg.processUrl, {
                         method: 'POST',
@@ -439,7 +458,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         const names = Array.isArray(data.source_names) ? data.source_names : [data.filename || ''];
                         const title = PdfFiles.title(names) || S.lectureselfstudy;
                         const args = {
-                            title, extractedtext: '', content: JSON.stringify(data.content),
+                            title, extractedtext: data.extractedtext || '', content: JSON.stringify(data.content),
                             pagecount: data.pagecount || 1, outputtype: 'lecture',
                         };
                         resultBox.innerHTML = `

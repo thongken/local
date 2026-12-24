@@ -30,11 +30,18 @@ if ($islecture) {
         $questions = \local_pdfquiz\local\practice_questions::from_content(is_array($decoded) ? $decoded : null);
         $progress = \local_pdfquiz\local\practice_progress::configuration('audio', $id, $questions);
     }
+    $adaptive = $haspractice ? [
+        'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
+        'sesskey' => sesskey(),
+        'source' => 'audio',
+        'itemid' => $id,
+    ] : null;
     $PAGE->requires->css('/local/microlearning/dist/style.css');
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => 'savedlecture',
         'practiceEnabled' => $haspractice,
         'practiceProgress' => $progress,
+        'adaptiveConfig' => $adaptive,
         'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
         'rev' => filemtime(__DIR__ . '/dist/app.js'),
     ]]);
@@ -53,6 +60,29 @@ if (!is_array($content)) {
     $content = [];
 }
 
+$hasframework = class_exists(\local_pdfquiz\local\assessment_framework::class)
+    && class_exists(\local_pdfquiz\local\practice_progress::class);
+if ($hasframework) {
+    $quizquestions = \local_pdfquiz\local\practice_questions::from_content($content);
+    if ($quizquestions) {
+        $practiceopts = [
+            'selector' => '#ml-personal-quiz',
+            'readmore' => get_string('lecturelegacyreadmore', 'local_pdfquiz'),
+        ];
+        if ($isowner) {
+            $practiceopts['progress'] = \local_pdfquiz\local\practice_progress::configuration('audioquiz', $id, $quizquestions);
+            $practiceopts['adaptive'] = [
+                'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
+                'sesskey' => sesskey(),
+                'source' => 'audioquiz',
+                'itemid' => $id,
+            ];
+        }
+        $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [$practiceopts]);
+    }
+}
+$PAGE->requires->css('/local/microlearning/dist/style.css');
+
 echo $OUTPUT->header();
 
 $meta = get_string('vis_' . $item->visibility, 'local_microlearning') . ' · ' . format_time($item->durationsec);
@@ -68,6 +98,9 @@ if ($isowner) {
 echo html_writer::link($historyurl,
     get_string('history', 'local_microlearning'), ['class' => 'btn btn-secondary mb-3']);
 
+if ($hasframework) {
+    echo \local_pdfquiz\local\assessment_framework::render_assessment_summary($content);
+}
 $sum = $content['summary'] ?? [];
 echo html_writer::tag('h3', get_string('summary', 'local_microlearning'));
 echo html_writer::tag('p', s($sum['short_summary'] ?? ''));
@@ -80,27 +113,50 @@ if (!empty($sum['main_points']) && is_array($sum['main_points'])) {
     echo html_writer::end_tag('ul');
 }
 
+echo html_writer::start_div('', ['id' => 'ml-personal-quiz']);
 foreach (($content['segments'] ?? []) as $i => $seg) {
     echo html_writer::start_div('card mb-3');
     echo html_writer::start_div('card-body');
     echo html_writer::tag('h4', s(get_string('segment', 'local_microlearning') . ' ' . ($i + 1)
         . ' (' . ($seg['start_time'] ?? '') . ' - ' . ($seg['end_time'] ?? '') . ')'));
     echo html_writer::tag('p', s($seg['segment_summary'] ?? ''));
+    echo html_writer::start_div('pq-practice-quiz-list');
     foreach (($seg['quiz'] ?? []) as $j => $q) {
-        echo html_writer::tag('h6', s(($j + 1) . '. ' . ($q['question'] ?? '')), ['class' => 'mt-3']);
-        echo html_writer::start_tag('ol', ['type' => 'A']);
-        foreach (($q['options'] ?? []) as $o) {
-            echo html_writer::tag('li', s((string)$o));
+        $bloom = $hasframework ? \local_pdfquiz\local\assessment_framework::normalize_bloom($q['bloom_level'] ?? '') : '';
+        $skill = $hasframework ? \local_pdfquiz\local\assessment_framework::normalize_skill($q['skill_id'] ?? '') : '';
+        $qual = is_array($q['quality'] ?? null) ? $q['quality'] : null;
+        $attrs = [
+            'class' => 'pq-quiz-item border rounded p-3 mb-3',
+            'data-practice-slot' => "$i-$j",
+            'data-bloom' => $bloom,
+            'data-skill' => $skill,
+        ];
+        if ($qual !== null) {
+            $attrs['data-quality-score'] = (string)(int)($qual['score'] ?? 0);
+            $attrs['data-quality-passed'] = !empty($qual['passed']) ? '1' : '0';
+            $attrs['data-quality-tier'] = (string)($qual['tier'] ?? 'rule_checked');
         }
-        echo html_writer::end_tag('ol');
+        echo html_writer::start_div($attrs['class'], $attrs);
+        if ($hasframework) {
+            echo \local_pdfquiz\local\assessment_framework::render_question_badges($q);
+        }
+        echo html_writer::tag('p', s(($j + 1) . '. ' . ($q['question'] ?? '')), ['class' => 'fw-semibold mb-1']);
+        $reasons = is_array($q['option_explanations'] ?? null) ? array_values($q['option_explanations']) : [];
+        echo html_writer::start_tag('ul', ['class' => 'mb-1']);
+        foreach (($q['options'] ?? []) as $k => $o) {
+            echo html_writer::tag('li', s((string)$o), ['data-practice-feedback' => (string)($reasons[$k] ?? '')]);
+        }
+        echo html_writer::end_tag('ul');
         echo html_writer::tag('details',
             html_writer::tag('summary', get_string('showanswer', 'local_microlearning'))
-            . html_writer::tag('p', html_writer::tag('strong', get_string('answer', 'local_microlearning') . ': ')
-                . s($q['correct_answer'] ?? ''))
+            . html_writer::tag('p', s($q['correct_answer'] ?? ''), ['class' => 'mb-1'])
             . html_writer::tag('p', s($q['explanation'] ?? '')));
+        echo html_writer::end_div();
     }
+    echo html_writer::end_div();
     echo html_writer::end_div() . html_writer::end_div();
 }
+echo html_writer::end_div();
 
 if ($isowner) {
     echo html_writer::tag('details',

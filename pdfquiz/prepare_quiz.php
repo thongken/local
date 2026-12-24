@@ -25,6 +25,10 @@ $model = trim(optional_param('model', '', PARAM_TEXT));
 $apikey = trim(optional_param('apikey', '', PARAM_RAW));
 $outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
 $usermessage = trim(optional_param('message', '', PARAM_TEXT));
+$assessmentpreset = trim(optional_param('assessment_preset', 'balanced', PARAM_ALPHANUMEXT));
+$bloomlevels = trim(optional_param('bloom_levels', '', PARAM_TEXT));
+$skillids = trim(optional_param('skill_ids', '', PARAM_TEXT));
+$qualitycheck = optional_param('enable_quality_check', 1, PARAM_INT);
 if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
     throw new invalid_parameter_exception('Invalid output type.');
 }
@@ -85,9 +89,11 @@ try {
         $request = $existing;
     }
 
-    // Release prepare lock before the potentially long AI HTTP call.
+    // Release prepare lock and PHP session lock before the potentially long AI HTTP call
+    // so other Moodle tabs of the same logged-in user remain responsive.
     $lock->release();
     $lock = null;
+    \core\session\manager::write_close();
 
     // Call Process-PDF Python service.
     $ai = pdf_client::process_pdfs($files, $count, [
@@ -97,6 +103,10 @@ try {
         'page_to' => $pageto,
         'output_type' => $outputtype,
         'user_message' => $usermessage,
+        'assessment_preset' => $assessmentpreset,
+        'bloom_levels' => $bloomlevels,
+        'skill_ids' => $skillids,
+        'enable_quality_check' => (bool)$qualitycheck,
     ]);
 
     $pagecount = max(1, (int)($ai['page_count'] ?? 1));

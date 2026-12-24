@@ -23,11 +23,7 @@ $PAGE->set_heading($title);
 $delete = optional_param('delete', 0, PARAM_INT);
 if ($delete && $_SERVER['REQUEST_METHOD'] === 'POST') {
     require_sesskey();
-    if ($islecture) {
-        practice_progress::delete_personal('pdf', $delete, $USER->id);
-    } else {
-        $DB->delete_records('local_pdfquiz_items', ['id' => $delete] + $conditions);
-    }
+    practice_progress::delete_personal($islecture ? 'pdf' : 'pdfquiz', $delete, $USER->id);
     redirect($PAGE->url, get_string('deleted', 'local_pdfquiz'), null,
         \core\output\notification::NOTIFY_SUCCESS);
 }

@@ -10,6 +10,55 @@ define([], function() {
         'lectureeditoptionfeedback', 'lectureeditoptionreason',
     ];
 
+    function refreshEditedAssessment(meta, segments) {
+        if (!meta) return meta;
+        const questions = segments.flatMap(section => section.quiz || []);
+        const edited = questions.filter(q => q.quality?.tier === 'edited_unverified').length;
+        if (!edited) return meta;
+
+        const legacy = !meta.blueprint_slots?.length;
+        const planned = new Map((meta.blueprint_slots || []).map(slot => [slot.slot, slot]));
+        const bySlot = new Map();
+        questions.forEach((q, index) => {
+            if (!q.requested_slot && !q.requested_bloom_level && !q.requested_skill_id) return;
+            const slot = q.requested_slot || index + 1;
+            if (legacy && !planned.has(slot)) {
+                planned.set(slot, {slot, bloom_level: q.requested_bloom_level || '', skill_id: q.requested_skill_id || ''});
+            }
+            if (!bySlot.has(slot)) bySlot.set(slot, q);
+        });
+        let matched = 0;
+        let mismatched = 0;
+        const unmet = [];
+        for (const [slot, target] of planned) {
+            const q = bySlot.get(slot);
+            const bloom = q?.bloom_level || '';
+            const skill = q?.skill_id || '';
+            const mismatch = q && ((target.bloom_level && target.bloom_level !== bloom) || (target.skill_id && target.skill_id !== skill));
+            if (mismatch) mismatched++;
+            if (q && !mismatch && q.quality?.tier === 'ai_verified' && q.quality.passed) {
+                matched++;
+                continue;
+            }
+            const reason = !q ? 'missing_question' : mismatch ? 'label_mismatch'
+                : q.quality?.tier !== 'ai_verified' ? 'unverified' : 'not_passed';
+            unmet.push({slot, requested_bloom: target.bloom_level, requested_skill: target.skill_id,
+                actual_bloom: bloom, actual_skill: skill, reason});
+        }
+        const anyReviewed = questions.some(q => q.quality?.tier === 'ai_verified');
+        return {
+            ...meta,
+            quality_check_enabled: meta.quality_check_enabled ?? ['ai_verified', 'ai_unavailable', 'edited_unverified'].includes(meta.quality_gate),
+            quality_gate: !anyReviewed && meta.quality_gate === 'ai_verified' ? 'edited_unverified' : meta.quality_gate,
+            manually_edited: true,
+            edited_questions: edited,
+            quality_summary: {...meta.quality_summary, passed: questions.filter(q => q.quality?.passed).length},
+            blueprint_slots: [...planned.values()],
+            blueprint_coverage: {requested_total: planned.size, matched_target: matched, mismatched_target: mismatched,
+                unmet_count: unmet.length, unmet_targets: unmet.slice(0, 10)},
+        };
+    }
+
     function add(parent, tag, className = '', text = '') {
         const element = document.createElement(tag);
         element.className = className;
@@ -110,8 +159,14 @@ define([], function() {
                     const reason = input.value.trim();
                     return changed && reason === originalReasons[i] ? '' : reason;
                 });
+                const qualityChanged = changed || explanation.value.trim() !== String(question.explanation ?? '').trim() ||
+                    optionExplanations.some((reason, i) => reason !== originalReasons[i]);
+                const quality = qualityChanged && question.quality ? {
+                    tier: 'edited_unverified', passed: false, previous_tier: question.quality.previous_tier || question.quality.tier,
+                } : question.quality;
                 return {...question, question: questionText, options: answers, correct_answer: correctAnswer,
-                    explanation: explanation.value.trim(), option_explanations: optionExplanations};
+                    explanation: explanation.value.trim(), option_explanations: optionExplanations,
+                    ...(quality ? {quality} : {})};
             };
         });
         return () => read.map(question => question());
@@ -188,6 +243,7 @@ define([], function() {
                 if (form.reportValidity()) {
                     onApply({
                         ...content,
+                        ...(content.assessment_meta ? {assessment_meta: refreshEditedAssessment(content.assessment_meta, segments)} : {}),
                         summary: {
                             ...originalSummary, short_summary: summaryText.value.trim(), main_points: summaryPoints(),
                         },

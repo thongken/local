@@ -43,27 +43,47 @@ class practice_questions {
                 }
             }
             $question = $xpath->query('p', $node)->item(0)->textContent;
-            self::add($questions, $occurrences, (string)$slot++, $question, $options, $answer);
+            $bloom = $node instanceof \DOMElement ? $node->getAttribute('data-bloom') : '';
+            $skill = $node instanceof \DOMElement ? $node->getAttribute('data-skill') : '';
+            $qtier = $node instanceof \DOMElement ? $node->getAttribute('data-quality-tier') : '';
+            $qpassedraw = $node instanceof \DOMElement ? $node->getAttribute('data-quality-passed') : '';
+            $qpassed = $qpassedraw === '' ? null : ($qpassedraw === '1');
+            self::add($questions, $occurrences, (string)$slot++, $question, $options, $answer, $bloom, $skill, $qtier, $qpassed);
         }
         return $questions;
     }
 
-    /** Read saved personal lessons, which retain the original structured JSON. */
+    /** Read saved personal lessons or quizzes, which retain the original structured JSON. */
     public static function from_content(?array $content): array {
         $questions = [];
         $occurrences = [];
         foreach ((array)($content['segments'] ?? []) as $segmentindex => $segment) {
             foreach ((array)($segment['quiz'] ?? []) as $questionindex => $question) {
                 $slot = "$segmentindex-$questionindex";
+                $qual = is_array($question['quality'] ?? null) ? $question['quality'] : null;
+                $qtier = $qual !== null ? (string)($qual['tier'] ?? '') : '';
+                $qpassed = ($qual !== null && array_key_exists('passed', $qual)) ? (bool)$qual['passed'] : null;
                 self::add($questions, $occurrences, $slot, $question['question'] ?? null,
-                    (array)($question['options'] ?? []), $question['correct_answer'] ?? null);
+                    (array)($question['options'] ?? []), $question['correct_answer'] ?? null,
+                    $question['bloom_level'] ?? '', $question['skill_id'] ?? '', $qtier, $qpassed);
             }
         }
         return $questions;
     }
 
     /** Match the normalisation used for the choices displayed by the practice renderer. */
-    private static function add(array &$questions, array &$occurrences, string $slot, $prompt, array $options, $answer): void {
+    private static function add(
+        array &$questions,
+        array &$occurrences,
+        string $slot,
+        $prompt,
+        array $options,
+        $answer,
+        $bloom = '',
+        $skill = '',
+        string $qualitytier = '',
+        ?bool $qualitypassed = null
+    ): void {
         $prompt = self::text($prompt);
         $options = array_values(array_map([self::class, 'text'], $options));
         $answer = self::text($answer);
@@ -75,11 +95,31 @@ class practice_questions {
                 count(array_unique($options)) !== count($options) || $correct === false || !isset($options[$correct])) {
             return;
         }
-        // Editing an unrelated card leaves the existing response keys intact.
-        $fingerprint = hash('sha256', json_encode([$prompt, $options, $correct], JSON_THROW_ON_ERROR));
+        $normskill = assessment_framework::normalize_skill($skill);
+        $normbloom = assessment_framework::normalize_bloom($bloom);
+        if ($normbloom === '' && $normskill !== '') {
+            $normbloom = assessment_framework::SKILLS[$normskill]['bloom'];
+        }
+        // An answer must refer to both the graded question and the skill that it measured.
+        // Keep legacy keys for questions that have never been classified.
+        $identity = [$prompt, $options, $correct];
+        if ($normbloom !== '' || $normskill !== '') {
+            $identity[] = $normbloom;
+            $identity[] = $normskill;
+        }
+        $fingerprint = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
         $occurrences[$fingerprint] = ($occurrences[$fingerprint] ?? 0) + 1;
         $key = hash('sha256', $fingerprint . '-' . $occurrences[$fingerprint]);
-        $questions[$key] = ['slot' => $slot, 'correct' => $correct, 'choices' => count($options)];
+        $questions[$key] = [
+            'slot' => $slot,
+            'correct' => $correct,
+            'choices' => count($options),
+            'prompt' => $prompt,
+            'bloom_level' => $normbloom,
+            'skill_id' => $normskill,
+            'quality_tier' => trim($qualitytier),
+            'quality_passed' => $qualitypassed,
+        ];
     }
 
     private static function text($value): string {

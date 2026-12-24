@@ -12,6 +12,10 @@ class practice_progress {
         'pdf' => 'local_pdfquiz_items',
         'audio' => 'local_microlearning_items',
     ];
+    public const PERSONAL_QUIZ_TABLES = [
+        'pdfquiz' => 'local_pdfquiz_items',
+        'audioquiz' => 'local_microlearning_items',
+    ];
 
     public static function can_answer_course(\context_module $context): bool {
         return isloggedin() && !isguestuser() && is_enrolled($context, null, self::ANSWER_CAPABILITY, true);
@@ -48,31 +52,40 @@ class practice_progress {
             $groupids = array_keys(groups_get_all_groups($course->id, $USER->id, 0, 'g.id', false, true));
         }
         if (!$questions || $groupids === []) {
-            return ['students' => [], 'total' => 0, 'page' => 0];
+            return ['students' => [], 'total' => 0, 'page' => 0, 'analytics' => assessment_framework::compute_class_analytics($questions, [])];
         }
         [$enrolled, $params] = get_enrolled_sql($context, self::ANSWER_CAPABILITY, $groupids, true);
         $users = "FROM {user} u JOIN ($enrolled) e ON e.id = u.id";
         $total = $DB->count_records_sql("SELECT COUNT(1) $users", $params);
         $page = max(0, min($page, (int)ceil($total / $perpage) - 1));
         $namefields = implode(', ', array_map(static fn($field) => "u.$field", \core_user\fields::get_name_fields()));
+        $practicejoin = "JOIN {" . self::TABLE . "} p ON p.userid = u.id AND p.source = :practicesource AND p.itemid = :lecturecmid";
+        $params += ['practicesource' => 'course', 'lecturecmid' => $context->instanceid];
         $students = $DB->get_records_sql(
             "SELECT u.id, $namefields, p.answers, p.timemodified
                $users
-          LEFT JOIN {" . self::TABLE . "} p ON p.userid = u.id AND p.source = :practicesource AND p.itemid = :lecturecmid
+          LEFT $practicejoin
            ORDER BY u.lastname ASC, u.firstname ASC, u.id ASC",
-            $params + ['practicesource' => 'course', 'lecturecmid' => $context->instanceid],
+            $params,
             $page * $perpage,
             $perpage,
         );
         foreach ($students as $student) {
             $answers = self::answers($student->answers, $questions);
             $student->answered = count($answers);
-            $student->correct = 0;
-            foreach ($answers as $key => $choice) {
-                $student->correct += (int)($choice === $questions[$key]['correct']);
-            }
+            $profile = assessment_framework::compute_profile($questions, $answers);
+            $student->correct = $profile['correct'];
+            $student->accuracy = $profile['accuracy'];
+            $student->weak_skills = $profile['weak_skills'];
+            $student->eligible_answered = $profile['eligible_answered'];
         }
-        return compact('students', 'total', 'page');
+        $attempts = $DB->get_recordset_sql("SELECT p.answers $users $practicejoin", $params);
+        try {
+            $analytics = assessment_framework::compute_class_analytics($questions, $attempts);
+        } finally {
+            $attempts->close();
+        }
+        return compact('students', 'total', 'page', 'analytics');
     }
 
     public static function save(
@@ -93,6 +106,10 @@ class practice_progress {
             if (isset(self::PERSONAL_TABLES[$source]) && !$DB->record_exists(self::PERSONAL_TABLES[$source],
                     ['id' => $itemid, 'userid' => $USER->id, 'outputtype' => 'lecture'])) {
                 throw new \moodle_exception('lectureunavailable', 'local_pdfquiz');
+            }
+            if (isset(self::PERSONAL_QUIZ_TABLES[$source]) && !$DB->record_exists(self::PERSONAL_QUIZ_TABLES[$source],
+                    ['id' => $itemid, 'userid' => $USER->id, 'outputtype' => 'quiz'])) {
+                throw new \moodle_exception('noaccess', 'local_pdfquiz');
             }
             $record = $DB->get_record(self::TABLE, $conditions);
             $answers = self::answers($record->answers ?? null, $questions);
@@ -118,11 +135,13 @@ class practice_progress {
 
     public static function delete_personal(string $source, int $itemid, int $userid): void {
         global $DB;
+        $isquiz = isset(self::PERSONAL_QUIZ_TABLES[$source]);
+        $table = $isquiz ? self::PERSONAL_QUIZ_TABLES[$source] : self::PERSONAL_TABLES[$source];
         $lock = self::lock($source, $itemid, $userid);
         $transaction = null;
         try {
             $transaction = $DB->start_delegated_transaction();
-            $DB->delete_records(self::PERSONAL_TABLES[$source], ['id' => $itemid, 'userid' => $userid, 'outputtype' => 'lecture']);
+            $DB->delete_records($table, ['id' => $itemid, 'userid' => $userid, 'outputtype' => $isquiz ? 'quiz' : 'lecture']);
             $DB->delete_records(self::TABLE, ['source' => $source, 'itemid' => $itemid, 'userid' => $userid]);
             $transaction->allow_commit();
         } catch (\Throwable $exception) {
