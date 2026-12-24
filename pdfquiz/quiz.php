@@ -41,6 +41,7 @@ $PAGE->requires->js_call_amd('local_pdfquiz/coursequiz', 'init', [[
     'sources' => pdf_source::choices($course),
     'prepareUrl' => (new moodle_url('/local/pdfquiz/prepare_quiz.php'))->out(false),
     'refineUrl' => (new moodle_url('/local/pdfquiz/refine_pdf.php'))->out(false),
+    'verifyUrl' => (new moodle_url('/local/pdfquiz/verify_quiz.php'))->out(false),
     'sesskey' => sesskey(),
     'outputType' => $outputtype,
 ]]);

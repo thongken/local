@@ -41,6 +41,9 @@ $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
     'beforemod' => $beforemod,
     'sources' => $kind === 'audio' ? audio_source::choices($course) : [],
     'prepareUrl' => (new moodle_url('/local/microlearning/prepare_quiz.php'))->out(false),
+    // Cross-check needs the local_pdfquiz plugin (it hosts the verifier service client).
+    'verifyUrl' => core_component::get_plugin_directory('local', 'pdfquiz')
+        ? (new moodle_url('/local/pdfquiz/verify_quiz.php'))->out(false) : '',
     'sourceUrl' => (new moodle_url('/local/microlearning/quiz_source.php'))->out(false),
     'sesskey' => sesskey(),
 ]]);

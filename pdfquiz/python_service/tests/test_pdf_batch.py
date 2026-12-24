@@ -87,3 +87,28 @@ class PdfBatchTest(unittest.TestCase):
         questions = [q for segment in response.json()["content"]["segments"] for q in segment["quiz"]]
         self.assertEqual(len(questions), 2)
         self.assertEqual([call.kwargs["num_questions"] for call in quiz.call_args_list], [2, 1])
+
+
+    @patch("src.verifier.verify_questions", side_effect=[[{"verdict": "fail"}], [{"verdict": "pass"}]])
+    @patch.object(server, "generate_summary", return_value={"short_summary": "One source"})
+    @patch.object(server, "generate_quiz")
+    def test_cross_check_repair_keeps_the_codelit_slot(self, quiz, _summary, verify):
+        quiz.side_effect = [
+            {"questions": [QUESTION]},
+            {"questions": [{**QUESTION, "question": "Which answer is supported by the first source?"}]},
+        ]
+        response = self.post(
+            [("file", self.first)], assessment_preset="higher_order", verify=1, verify_model="gemini/verifier",
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        content = response.json()["content"]
+        question = content["segments"][0]["quiz"][0]
+        first_slot = quiz.call_args_list[0].kwargs["blueprint"][0]
+        self.assertEqual(quiz.call_args_list[1].kwargs["blueprint"], [first_slot])
+        self.assertEqual(question["requested_slot"], first_slot["slot"])
+        self.assertEqual(question["requested_skill_id"], first_slot["skill_id"])
+        self.assertEqual(question["source_ref"]["segment_index"], 1)
+        self.assertEqual(question["verification"]["verdict"], "pass")
+        self.assertEqual(content["assessment_meta"]["preset"], "higher_order")
+        self.assertEqual(content["verification"]["passed"], 1)
+        self.assertEqual(verify.call_count, 2)
