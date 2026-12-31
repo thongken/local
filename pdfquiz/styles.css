@@ -22,6 +22,10 @@
 .local-pdfquiz-lecture-cards summary {
     cursor: pointer;
 }
+/* Published Pages can still contain the assessment summary saved by older versions. */
+.local-pdfquiz-lecture-cards .pq-assessment-summary {
+    display: none;
+}
 .pdfquiz-app .pdfquiz-lecture-text,
 .local-pdfquiz-lecture-cards .pdfquiz-lecture-text {
     white-space: pre-line;
@@ -43,6 +47,22 @@
     border: 1px solid #c7d2fe;
     font-weight: 500;
 }
-.pq-competency-panel .progress {
-    background-color: #e9ecef;
+.pq-competency-panel {
+    --pq-review-accent: var(--bs-primary-rgb, 15, 108, 191);
+    --pq-review-text: var(--bs-link-color, #155785);
+}
+.pq-competency-panel .pq-profile-header {
+    background-color: rgba(var(--pq-review-accent), 0.06);
+    border-bottom-color: rgba(var(--pq-review-accent), 0.14);
+}
+.pq-competency-panel .pq-profile-counter,
+.pq-competency-panel .pq-profile-code {
+    background-color: rgba(var(--pq-review-accent), 0.09);
+    color: var(--pq-review-text);
+}
+.pq-competency-panel .pq-profile-counter {
+    padding: 0.25rem 0.625rem;
+}
+.pq-competency-panel .pq-profile-result {
+    font-variant-numeric: tabular-nums;
 }

@@ -30,12 +30,7 @@ if ($islecture) {
         $questions = \local_pdfquiz\local\practice_questions::from_content(is_array($decoded) ? $decoded : null);
         $progress = \local_pdfquiz\local\practice_progress::configuration('audio', $id, $questions);
     }
-    $adaptive = $haspractice ? [
-        'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
-        'sesskey' => sesskey(),
-        'source' => 'audio',
-        'itemid' => $id,
-    ] : null;
+    $adaptive = $haspractice ? \local_pdfquiz\local\practice_progress::adaptive_options('audio', $id) : null;
     $PAGE->requires->css('/local/microlearning/dist/style.css');
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
         'kind' => 'savedlecture',
@@ -71,12 +66,7 @@ if ($hasframework) {
         ];
         if ($isowner) {
             $practiceopts['progress'] = \local_pdfquiz\local\practice_progress::configuration('audioquiz', $id, $quizquestions);
-            $practiceopts['adaptive'] = [
-                'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
-                'sesskey' => sesskey(),
-                'source' => 'audioquiz',
-                'itemid' => $id,
-            ];
+            $practiceopts['adaptive'] = \local_pdfquiz\local\practice_progress::adaptive_options('audioquiz', $id);
         }
         $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [$practiceopts]);
     }

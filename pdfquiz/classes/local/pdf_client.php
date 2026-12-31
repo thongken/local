@@ -360,7 +360,6 @@ class pdf_client {
             CURLOPT_HTTPHEADER => ['Accept: application/json', 'Content-Type: application/json'],
         ]);
         $body = curl_exec($ch);
-        $err = curl_error($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
@@ -381,7 +380,7 @@ class pdf_client {
             throw new \moodle_exception('missingapikey', 'local_pdfquiz');
         }
         $enableqcheck = array_key_exists('enable_quality_check', $options) ? (bool)$options['enable_quality_check'] : true;
-        return self::adaptive_quiz_direct_gemini($sourcetext, $weakskills, $weakblooms, $numquestions, $previousquestions, $model, $apikey, $enableqcheck, $err);
+        return self::adaptive_quiz_direct_gemini($sourcetext, $weakskills, $weakblooms, $numquestions, $previousquestions, $model, $apikey, $enableqcheck);
     }
 
     private static function adaptive_quiz_direct_gemini(
@@ -392,8 +391,7 @@ class pdf_client {
         array $previousquestions,
         string $model,
         string $apikey,
-        bool $enablequalitycheck = true,
-        string $serviceerr = ''
+        bool $enablequalitycheck = true
     ): array {
         $started = microtime(true);
         $geminimodel = preg_replace('/^gemini\//i', '', trim($model)) ?: 'gemini-3.5-flash-lite';
@@ -442,13 +440,16 @@ class pdf_client {
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         ]);
         $body = curl_exec($ch);
-        $cerr = curl_error($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
         if ($body === false || $status < 200 || $status >= 300) {
-            throw new \moodle_exception('serviceerror', 'local_pdfquiz', '',
-                'Adaptive Gemini fallback failed (HTTP ' . $status . ' ' . ($cerr ?: $serviceerr) . ')');
+            $errorcode = match ($status) {
+                400, 401, 403 => 'practicegeminirejected',
+                429 => 'practicegeminilimit',
+                default => 'practicegeminiunavailable',
+            };
+            throw new \moodle_exception($errorcode, 'local_pdfquiz');
         }
         $resp = json_decode((string)$body, true);
         $rawtext = $resp['candidates'][0]['content']['parts'][0]['text'] ?? '';

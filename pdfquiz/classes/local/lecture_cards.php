@@ -70,7 +70,6 @@ class lecture_cards {
             'summarypoints' => $summarypoints,
             'hassummary' => $summarytext !== '' || $summarypoints,
             'hassummarypoints' => (bool)$summarypoints,
-            'assessmentsummary' => assessment_framework::render_assessment_summary($content),
         ]);
     }
 
@@ -169,12 +168,7 @@ class lecture_cards {
         $options = [];
         if ($questions && practice_progress::can_answer_course($context)) {
             $options['progress'] = practice_progress::configuration('course', $cmid, $questions);
-            $options['adaptive'] = [
-                'url' => (new \moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
-                'sesskey' => sesskey(),
-                'source' => 'course',
-                'itemid' => $cmid,
-            ];
+            $options['adaptive'] = practice_progress::adaptive_options('course', $cmid);
         }
         if ($questions && has_capability(practice_progress::REPORT_CAPABILITY, $context)) {
             $options['report'] = (new \moodle_url('/local/pdfquiz/lecture_progress.php', ['id' => $cmid]))->out(false);

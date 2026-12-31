@@ -289,7 +289,7 @@ class App {
       const renderPractice = await this.practiceModule?.renderer({source: 'audio', saveDraft});
       const hint = renderPractice ? el('div', {class: 'form-text'}, this.practiceDraftHelp) : null;
       mount(this.resultHost, [heading, el('div', {class: 'mb-3'}, [saveBtn, hint, status]),
-        renderAssessmentSummaryNode(c), ...lectureCards(c, renderPractice)]);
+        ...lectureCards(c, renderPractice)]);
       heading.focus();
       return;
     }
@@ -399,7 +399,7 @@ export async function init(root, opts) {
       progress: opts.practiceProgress,
       adaptive: opts.adaptiveConfig || null,
     });
-    mount(root, [renderAssessmentSummaryNode(lecture), ...lectureCards(lecture, renderPractice)]);
+    mount(root, lectureCards(lecture, renderPractice));
     if (opts.practiceModule?.mountProfile) {
       await opts.practiceModule.mountProfile(root, {
         progress: opts.practiceProgress,

@@ -3,6 +3,12 @@ define(['core/str', 'core/ajax', 'local_pdfquiz/assessment_ui'], function(Str, A
     const stringKeys = [
         'practicecorrect', 'practiceincorrect', 'practiceselected', 'practiceanswer', 'practiceprogress',
         'practicesaving', 'practicesaved', 'practicesaveerror', 'practiceretry', 'practiceinvalidanswer',
+        'practiceprofiletitle', 'practiceprofiledone', 'practiceprofilecorrect', 'practiceprofilenotdone',
+        'practiceprofilefew', 'practiceprofilebloom', 'practiceprofileskills', 'practiceprofileweak',
+        'practiceprofilestart', 'practiceprofilegeneral', 'practiceprofilereference',
+        'practiceadaptiveheading', 'practiceadaptivescore', 'practiceadaptivekey', 'practiceadaptivekeyoptional',
+        'practiceadaptivecount', 'practiceadaptivegenerate', 'practiceadaptiveregeneration',
+        'practiceadaptiveloading', 'practiceadaptiveerror',
     ];
     let strings;
     let nextGroup = 0;
@@ -127,7 +133,7 @@ define(['core/str', 'core/ajax', 'local_pdfquiz/assessment_ui'], function(Str, A
         };
     }
 
-    function questionControl(question, texts, tracking, slot, session) {
+    function questionControl(question, texts, tracking, slot, session, showBadges = true) {
         if (!Array.isArray(question.options) || question.options.length < 2) {
             return null;
         }
@@ -143,7 +149,7 @@ define(['core/str', 'core/ajax', 'local_pdfquiz/assessment_ui'], function(Str, A
         }
 
         const group = element('fieldset', 'mb-3');
-        const badgesHtml = AssessmentUI.renderQuestionBadgesHtml(question);
+        const badgesHtml = showBadges ? AssessmentUI.renderQuestionBadgesHtml(question) : '';
         if (badgesHtml) {
             const badgeWrap = document.createElement('div');
             badgeWrap.innerHTML = badgesHtml;
@@ -256,213 +262,213 @@ define(['core/str', 'core/ajax', 'local_pdfquiz/assessment_ui'], function(Str, A
         return group;
     }
 
+
+    function practiceText(texts, key, values) {
+        return texts[key].replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
+    }
+
     function renderAdaptiveQuizPanel(container, data, texts) {
         const questions = Array.isArray(data.questions) ? data.questions : [];
         const adaptiveSession = createSessionTracker();
-        const headerHtml = `
-            <div class="alert alert-info py-2 mb-3">
-                <div class="fw-semibold mb-1">🎯 Bộ đề ôn tập cá nhân hóa đã sẵn sàng (${questions.length} câu · ${AssessmentUI.escapeHtml(data.processing_time_seconds || 0)}s)</div>
-                ${data.study_tip ? `<div class="small">${AssessmentUI.escapeHtml(data.study_tip)}</div>` : ''}
-            </div>
-            ${AssessmentUI.renderSummaryHtml({assessment_meta: data.assessment_meta})}
-        `;
-        container.innerHTML = headerHtml;
-        const scoreBar = element('div', 'alert alert-secondary py-2 mb-3 small');
-        const updateScore = () => {
-            const snap = adaptiveSession.snapshot();
-            scoreBar.textContent = snap.answered
-                ? `Kết quả luyện tập cá nhân hóa: đã làm ${snap.answered}/${snap.total} câu · Đúng ${snap.correct} câu (${snap.accuracy}%).`
-                : `Hãy chọn đáp án cho ${snap.total} câu hỏi mục tiêu bên dưới để kiểm tra tiến bộ.`;
-        };
-        container.append(scoreBar);
         const list = element('div', 'pq-adaptive-list');
-        questions.forEach((q, idx) => {
-            const card = element('div', 'card mb-2');
-            const body = element('div', 'card-body py-3');
-            const ctrl = questionControl(q, texts, null, 'adaptive-' + idx, adaptiveSession);
-            if (ctrl) {
-                body.append(ctrl);
-                card.append(body);
+        questions.forEach((question, index) => {
+            const control = questionControl(question, texts, null, 'adaptive-' + index, adaptiveSession, false);
+            if (control) {
+                const card = element('div', 'border rounded px-3 pt-3 mb-2');
+                card.append(control);
                 list.append(card);
             }
         });
-        container.append(list);
+
+        const heading = element('h4', 'h6 mb-2', texts.practiceadaptiveheading);
+        const score = element('p', 'small text-muted mb-2');
+        score.setAttribute('role', 'status');
+        const updateScore = () => {
+            const snap = adaptiveSession.snapshot();
+            score.textContent = practiceText(texts, snap.answered ? 'practiceadaptivescore' : 'practiceprofiledone', {
+                done: snap.answered, total: snap.total, correct: snap.correct,
+            });
+        };
+        const tip = compact(data.study_tip);
+        container.replaceChildren(heading);
+        if (tip) {
+            container.append(element('p', 'small mb-2', tip));
+        }
+        container.append(score, list);
         adaptiveSession.onChange(updateScore);
         updateScore();
     }
 
+    function profileRows(title, rows, texts, isBloom = false) {
+        const groups = rows.filter(row => row.total > 0);
+        if (!groups.length) {
+            return null;
+        }
+        const section = element('div', 'col-12 col-md-6');
+        section.append(element('h4', 'h6 mb-2', title));
+        const list = element('dl', 'small mb-0');
+        for (const row of groups) {
+            const item = element('div', 'd-flex justify-content-between gap-2 py-1 border-bottom');
+            const label = element('dt', 'd-flex align-items-start gap-2 fw-normal');
+            const code = element('span', 'badge rounded-2 flex-shrink-0 pq-profile-code', isBloom ? row.code : row.id);
+            label.append(code, element('span', '', row.labelVi));
+            const value = row.answered
+                ? practiceText(texts, 'practiceprofilecorrect', {correct: row.correct, done: row.answered})
+                : texts.practiceprofilenotdone;
+            const result = element('dd', 'mb-0 text-muted text-end pq-profile-result', value);
+            if (row.answered && row.insufficientEvidence) {
+                result.append(element('span', 'd-block', texts.practiceprofilefew));
+            }
+            item.append(label, result);
+            list.append(item);
+        }
+        section.append(list);
+        return section;
+    }
+
+    function renderProfile(stats, summary, session, texts) {
+        const snap = session.snapshot();
+        summary.textContent = practiceText(texts, 'practiceprofiledone', {done: snap.answered, total: snap.total});
+        const weak = snap.weakSkills.map(id => AssessmentUI.SKILL_BY_ID[id]?.labelVi).filter(Boolean);
+        const hint = weak.length
+            ? practiceText(texts, 'practiceprofileweak', {skills: weak.join(', ')})
+            : texts[snap.answered ? 'practiceprofilegeneral' : 'practiceprofilestart'];
+        const group = element('div', 'row g-3 mb-2');
+        const bloom = profileRows(texts.practiceprofilebloom, snap.blooms, texts, true);
+        const skills = profileRows(texts.practiceprofileskills, snap.skills, texts);
+        if (bloom) {
+            group.append(bloom);
+        }
+        if (skills) {
+            group.append(skills);
+        }
+        stats.replaceChildren(element('p', 'small text-muted mb-2', hint));
+        if (bloom || skills) {
+            stats.append(group);
+        }
+        if (snap.answered && snap.statsProvisional) {
+            stats.append(element('p', 'small text-muted mb-2', texts.practiceprofilereference));
+        }
+    }
+
+    function adaptiveForm(container, session, cfg, texts) {
+        const form = element('form', 'border-top pt-3 mt-3');
+        form.setAttribute('autocomplete', 'off');
+        const id = 'pq-adaptive-' + ++nextGroup;
+        const rows = element('div', 'row g-2 align-items-end');
+        let keyInput;
+        if (cfg.allowUserKey) {
+            const keyGroup = element('div', 'col-12 col-sm-7');
+            const keyLabel = element('label', 'form-label mb-1', texts.practiceadaptivekey);
+            keyLabel.htmlFor = id + '-key';
+            keyInput = element('input', 'form-control form-control-sm');
+            keyInput.type = 'password';
+            keyInput.id = keyLabel.htmlFor;
+            keyInput.autocomplete = 'new-password';
+            keyInput.spellcheck = false;
+            keyGroup.append(keyLabel, keyInput);
+            rows.append(keyGroup);
+        }
+
+        const countGroup = element('div', 'col-auto');
+        const countLabel = element('label', 'form-label mb-1', texts.practiceadaptivecount);
+        countLabel.htmlFor = id + '-count';
+        const countInput = element('select', 'form-select form-select-sm');
+        countInput.id = countLabel.htmlFor;
+        for (const count of [3, 5, 8]) {
+            const option = element('option', '', String(count));
+            option.value = String(count);
+            countInput.append(option);
+        }
+        countInput.value = '5';
+        countGroup.append(countLabel, countInput);
+        const action = element('div', 'col-auto');
+        const button = element('button', 'btn btn-primary btn-sm', texts.practiceadaptivegenerate);
+        button.type = 'submit';
+        action.append(button);
+        rows.append(countGroup, action);
+        form.append(rows);
+        if (keyInput && cfg.hasSystemKey) {
+            const help = element('p', 'form-text mb-0', texts.practiceadaptivekeyoptional);
+            help.id = id + '-key-help';
+            keyInput.setAttribute('aria-describedby', help.id);
+            form.append(help);
+        }
+
+        const status = element('p', 'small text-muted mb-0 mt-2');
+        status.hidden = true;
+        status.setAttribute('role', 'status');
+        const error = element('div', 'alert alert-danger py-2 mt-2 mb-0');
+        error.hidden = true;
+        error.setAttribute('role', 'alert');
+        const output = element('div', 'pq-adaptive-output mt-3');
+        output.hidden = true;
+        form.append(status, error);
+        container.append(form, output);
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (button.disabled) {
+                return;
+            }
+            const current = session.snapshot();
+            const data = new FormData();
+            data.append('sesskey', cfg.sesskey);
+            data.append('source', cfg.source);
+            data.append('itemid', String(cfg.itemid));
+            data.append('questioncount', countInput.value);
+            data.append('weak_skills', current.weakSkills.join(','));
+            data.append('weak_blooms', current.weakBlooms.join(','));
+            const apiKey = keyInput?.value.trim();
+            if (apiKey) {
+                data.append('apikey', apiKey);
+            }
+
+            button.disabled = true;
+            error.hidden = true;
+            status.textContent = texts.practiceadaptiveloading;
+            status.hidden = false;
+            try {
+                const response = await fetch(cfg.url, {method: 'POST', credentials: 'same-origin', body: data});
+                const result = await response.json();
+                if (!response.ok || result.error || result.exception || !Array.isArray(result.questions) || !result.questions.length) {
+                    throw new Error(result.message || (typeof result.error === 'string' ? result.error : '') ||
+                        texts.practiceadaptiveerror);
+                }
+                renderAdaptiveQuizPanel(output, result, texts);
+                button.textContent = texts.practiceadaptiveregeneration;
+                output.hidden = false;
+                output.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+            } catch (exception) {
+                error.textContent = exception instanceof SyntaxError ? texts.practiceadaptiveerror :
+                    (exception?.message || texts.practiceadaptiveerror);
+                error.hidden = false;
+            } finally {
+                status.hidden = true;
+                button.disabled = false;
+            }
+        });
+    }
+
     async function mountCompetencyPanel(host, session, adaptiveCfg) {
-        if (!host || !session || !session.count()) {
+        if (!host || !session || !session.count() || host.querySelector('.pq-competency-panel')) {
             return;
         }
         const texts = await labels();
-        let panel = host.querySelector('.pq-competency-panel');
-        if (!panel) {
-            panel = element('section', 'card mt-4 border-primary pq-competency-panel');
-            host.append(panel);
+        const panel = element('section', 'card mt-4 pq-competency-panel');
+        const body = element('div', 'card-body');
+        const header = element('div', 'card-header pq-profile-header d-flex justify-content-between align-items-center flex-wrap gap-2');
+        const summary = element('span', 'small fw-semibold rounded-pill pq-profile-counter pq-profile-result');
+        header.append(element('h3', 'h5 mb-0', texts.practiceprofiletitle), summary);
+        const stats = element('div', 'pq-profile-stats');
+        body.append(stats);
+        if (adaptiveCfg) {
+            adaptiveForm(body, session, adaptiveCfg, texts);
         }
-
-        const renderPanel = () => {
-            const snap = session.snapshot();
-            const bloomRows = snap.blooms.filter(b => b.total > 0).map(b => {
-                const pct = b.accuracy !== null ? b.accuracy : 0;
-                const cls = b.accuracy === null ? 'bg-secondary' : (b.accuracy >= 75 ? 'bg-success' : (b.accuracy >= 50 ? 'bg-warning' : 'bg-danger'));
-                const lowNote = b.answered > 0 && b.insufficientEvidence ? ' · ít dữ liệu' : '';
-                const label = b.answered > 0 ? `${b.correct}/${b.answered} đúng (${b.accuracy}%${lowNote})` : `0/${b.total} câu`;
-                return `<div class="mb-2">
-                    <div class="d-flex justify-content-between small mb-1">
-                        <span class="badge pq-badge-bloom pq-bloom-${b.id}">${AssessmentUI.escapeHtml(b.code + ' · ' + b.labelVi)}</span>
-                        <span class="text-muted">${AssessmentUI.escapeHtml(label)}</span>
-                    </div>
-                    <div class="progress" style="height:7px"><div class="progress-bar ${cls}" style="width:${pct}%"></div></div>
-                </div>`;
-            }).join('');
-
-            const skillRows = snap.skills.filter(s => s.total > 0).map(s => {
-                const pct = s.accuracy !== null ? s.accuracy : 0;
-                const cls = s.accuracy === null ? 'bg-secondary' : (s.accuracy >= 75 ? 'bg-success' : (s.accuracy >= 50 ? 'bg-warning' : 'bg-danger'));
-                const lowNote = s.answered > 0 && s.insufficientEvidence ? ' · ít dữ liệu' : '';
-                const label = s.answered > 0 ? `${s.correct}/${s.answered} đúng (${s.accuracy}%${lowNote})` : `0/${s.total} câu`;
-                return `<div class="mb-2">
-                    <div class="d-flex justify-content-between small mb-1">
-                        <span class="badge pq-badge-skill">${AssessmentUI.escapeHtml(s.id + ' · ' + s.labelVi)}</span>
-                        <span class="text-muted">${AssessmentUI.escapeHtml(label)}</span>
-                    </div>
-                    <div class="progress" style="height:7px"><div class="progress-bar ${cls}" style="width:${pct}%"></div></div>
-                </div>`;
-            }).join('');
-
-            const weakBadges = snap.weakSkills.map(sid => {
-                const sk = AssessmentUI.SKILL_BY_ID[sid];
-                const st = snap.skills.find(x => x.id === sid);
-                const low = st && st.insufficientEvidence ? ' · ít dữ liệu' : '';
-                const frac = st && st.answered > 0 ? ` (${st.correct}/${st.answered}${low})` : '';
-                return `<span class="badge bg-danger-subtle text-danger border border-danger-subtle me-1 mb-1">${AssessmentUI.escapeHtml(sid + (sk ? ' · ' + sk.labelVi : '') + frac)}</span>`;
-            }).join('');
-
-            let diagText = 'Hãy trả lời các câu hỏi ở trên để hệ thống tổng hợp tỷ lệ đúng theo 09 nhóm kỹ năng / 06 bậc Bloom và gợi ý bộ đề ôn cá nhân hóa.';
-            if (snap.answered > 0) {
-                const onlyLowDataWeak = snap.weakSkills.length > 0 && snap.weakSkills.every(sid => {
-                    const st = snap.skills.find(x => x.id === sid);
-                    return st && st.insufficientEvidence;
-                });
-                const summaryPrefix = snap.eligibleAnswered > 0
-                    ? `Kết quả trên tập câu đủ điều kiện: đúng ${snap.eligibleCorrect}/${snap.eligibleAnswered} câu (${snap.accuracy}%)${snap.excludedCount > 0 ? ` · ${snap.excludedCount} câu chưa tính` : ''}. `
-                    : `Đã trả lời ${snap.answered}/${snap.total} câu (chưa có câu đủ điều kiện thống kê kỹ năng). `;
-                diagText = summaryPrefix
-                    + (snap.weakSkills.length
-                        ? (onlyLowDataWeak
-                            ? 'Gợi ý ôn dựa trên câu vừa trả lời sai — còn ít dữ liệu; bạn có thể bấm nút bên dưới để luyện thêm.'
-                            : 'Các nhóm kỹ năng có tỷ lệ đúng thấp (<70%) được gợi ý ôn tập bên dưới — bấm nút để sinh bộ câu hỏi luyện tập mục tiêu.')
-                        : (snap.eligibleAnswered > 0
-                            ? 'Tỷ lệ đúng hiện tại khá tốt (lưu ý: kết quả trên ít câu chỉ mang tính gợi ý ôn tập). Có thể bấm tạo đề nâng cao để luyện thêm.'
-                            : 'Cần các câu đã qua rà soát hợp lệ để tổng hợp theo nhóm kỹ năng.'));
-            }
-            const untaggedNote = snap.untagged > 0
-                ? `<div class="small text-muted mb-1">Ghi chú: Có ${snap.untagged} câu hỏi cũ chưa gắn nhãn kỹ năng/Bloom (không tính vào thống kê kỹ năng).</div>`
-                : '';
-            const excludedNote = snap.excludedCount > 0
-                ? `<div class="small text-warning-emphasis mb-1">⚠ Có ${snap.excludedCount} câu không đủ điều kiện (không đạt rà soát AI, dịch vụ gián đoạn hoặc vừa sửa thủ công) nên được tách riêng khỏi thống kê kỹ năng & gợi ý Adaptive.</div>`
-                : '';
-            const provisionalNote = snap.statsProvisional && snap.total > 0
-                ? `<div class="small text-muted mb-2">Lưu ý: Bộ câu hỏi này được tạo ở chế độ không bật rà soát AI nên tỷ lệ theo kỹ năng chỉ mang tính tham khảo tạm thời cho tự luyện.</div>`
-                : '';
-
-            const badgeSummary = snap.eligibleAnswered > 0
-                ? `${snap.eligibleCorrect}/${snap.eligibleAnswered} đủ điều kiện (${snap.accuracy}%)${snap.excludedCount > 0 ? ` · ${snap.excludedCount} chưa tính` : ''}`
-                : (snap.answered > 0 ? `${snap.answered}/${snap.total} đã làm · chưa đủ ĐK` : `0/${snap.total} câu`);
-
-            const existingAdaptive = panel.querySelector('.pq-adaptive-output');
-            panel.innerHTML = `
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-                        <h3 class="h5 mb-0">📊 Kết quả theo kỹ năng & Gợi ý ôn tập (09 nhóm kỹ năng theo 06 bậc Bloom)</h3>
-                        <span class="badge ${snap.accuracy !== null && snap.accuracy >= 75 ? 'bg-success' : 'bg-primary'} fs-6">
-                            ${AssessmentUI.escapeHtml(badgeSummary)}
-                        </span>
-                    </div>
-                    <p class="small text-muted mb-2">${AssessmentUI.escapeHtml(diagText)}</p>
-                    ${untaggedNote}${excludedNote}${provisionalNote}
-                    ${(bloomRows || skillRows) ? `
-                        <div class="row g-3 mb-2">
-                            ${bloomRows ? `<div class="col-md-6"><h4 class="h6 mb-2">Tổng hợp theo 06 bậc Bloom</h4>${bloomRows}</div>` : ''}
-                            ${skillRows ? `<div class="col-md-6"><h4 class="h6 mb-2">Chi tiết theo 09 nhóm kỹ năng (S1–S9)</h4>${skillRows}</div>` : ''}
-                        </div>
-                        <p class="small text-muted mb-3">Lưu ý: Tỷ lệ theo bậc Bloom là tổng hợp phân cấp từ các nhóm kỹ năng tương ứng; câu hỏi trắc nghiệm bậc B6 (Sáng tạo) cung cấp bằng chứng gián tiếp phục vụ gợi ý ôn tập.</p>
-                    ` : ''}
-                    ${weakBadges ? `<div class="mb-3"><span class="small fw-semibold me-2">Gợi ý ưu tiên ôn tập:</span>${weakBadges}</div>` : ''}
-                    ${adaptiveCfg ? `
-                        <div class="d-flex flex-wrap align-items-center gap-2 pt-2 border-top">
-                            <label class="small fw-semibold mb-0" for="pq-adaptive-count">Số câu ôn:</label>
-                            <select id="pq-adaptive-count" class="form-select form-select-sm" style="width:auto">
-                                <option value="3">3 câu</option>
-                                <option value="5" selected>5 câu</option>
-                                <option value="8">8 câu</option>
-                            </select>
-                            <button type="button" class="btn btn-primary btn-sm pq-adaptive-btn">
-                                🎯 Tạo đề ôn cá nhân hóa theo điểm yếu
-                            </button>
-                            <span class="small text-muted pq-adaptive-status"></span>
-                        </div>
-                    ` : ''}
-                    <div class="pq-adaptive-output mt-3"></div>
-                </div>
-            `;
-            if (existingAdaptive && existingAdaptive.childNodes.length) {
-                panel.querySelector('.pq-adaptive-output').replaceWith(existingAdaptive);
-            }
-
-            const btn = panel.querySelector('.pq-adaptive-btn');
-            if (btn && adaptiveCfg) {
-                btn.addEventListener('click', async () => {
-                    const countSel = panel.querySelector('#pq-adaptive-count');
-                    const statusSpan = panel.querySelector('.pq-adaptive-status');
-                    const outputDiv = panel.querySelector('.pq-adaptive-output');
-                    const cur = session.snapshot();
-                    btn.disabled = true;
-                    statusSpan.textContent = 'Đang tạo bộ câu hỏi cá nhân hóa và kiểm định chất lượng AI…';
-                    try {
-                        const fd = new FormData();
-                        fd.append('sesskey', adaptiveCfg.sesskey);
-                        fd.append('source', adaptiveCfg.source);
-                        fd.append('itemid', String(adaptiveCfg.itemid));
-                        fd.append('questioncount', String(countSel ? countSel.value : 5));
-                        if (cur.weakSkills.length) {
-                            fd.append('weak_skills', cur.weakSkills.join(','));
-                        }
-                        if (cur.weakBlooms.length) {
-                            fd.append('weak_blooms', cur.weakBlooms.join(','));
-                        }
-                        // Reuse browser-stored Gemini key if user configured one for Audio/Record or PDF.
-                        const browserKey = window.localStorage?.getItem('local_pdfquiz_gemini_key')
-                            || window.localStorage?.getItem('ml_gemini_key') || '';
-                        if (browserKey) {
-                            fd.append('apikey', browserKey);
-                        }
-                        const resp = await fetch(adaptiveCfg.url, {
-                            method: 'POST',
-                            credentials: 'same-origin',
-                            body: fd,
-                        });
-                        const data = await resp.json();
-                        if (!resp.ok || data.error || data.exception) {
-                            throw new Error(data.error || data.message || ('HTTP ' + resp.status));
-                        }
-                        statusSpan.textContent = '';
-                        renderAdaptiveQuizPanel(outputDiv, data, texts);
-                        outputDiv.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-                    } catch (err) {
-                        statusSpan.textContent = '';
-                        outputDiv.innerHTML = `<div class="alert alert-danger py-2">${AssessmentUI.escapeHtml(err?.message || 'Không tạo được đề ôn cá nhân hóa.')}</div>`;
-                    } finally {
-                        btn.disabled = false;
-                    }
-                });
-            }
-        };
-
-        session.onChange(renderPanel);
-        renderPanel();
+        panel.append(header, body);
+        host.append(panel);
+        const update = () => renderProfile(stats, summary, session, texts);
+        session.onChange(update);
+        update();
     }
 
     const sessionByProgress = new WeakMap();

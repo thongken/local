@@ -35,13 +35,14 @@ if ($source === 'course') {
     }
     $html = (string)$DB->get_field('page', 'content', ['id' => $cm->instance], MUST_EXIST);
     $questions = practice_questions::from_html($html);
-    // Extract readable lecture prose directly from the published Page (strip review quizzes/answers).
+    // Extract the published lecture without review questions or legacy assessment summaries.
     $dom = new \DOMDocument();
     $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
     $xpath = new \DOMXPath($dom);
-    foreach ($xpath->query('//ol[li/ul and li/details]') as $quizlist) {
-        if ($quizlist->parentNode) {
-            $quizlist->parentNode->removeChild($quizlist);
+    $extras = $xpath->query('//ol[li/ul and li/details] | //*[contains(concat(" ", normalize-space(@class), " "), " pq-assessment-summary ")]');
+    foreach ($extras as $extra) {
+        if ($extra->parentNode) {
+            $extra->parentNode->removeChild($extra);
         }
     }
     $sourcetext = trim(preg_replace('/\s+/u', ' ', strip_tags($dom->saveHTML() ?: $html)) ?? '');

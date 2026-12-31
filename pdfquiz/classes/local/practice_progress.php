@@ -21,6 +21,17 @@ class practice_progress {
         return isloggedin() && !isguestuser() && is_enrolled($context, null, self::ANSWER_CAPABILITY, true);
     }
 
+    public static function adaptive_options(string $source, int $itemid): array {
+        return [
+            'url' => (new \moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
+            'sesskey' => sesskey(),
+            'source' => $source,
+            'itemid' => $itemid,
+            'allowUserKey' => pdf_client::allow_user_key(),
+            'hasSystemKey' => pdf_client::has_system_key(),
+        ];
+    }
+
     public static function configuration(string $source, int $itemid, array $questions): array {
         global $DB, $USER;
         $stored = $DB->get_field(self::TABLE, 'answers', ['source' => $source, 'itemid' => $itemid, 'userid' => $USER->id]);

@@ -35,12 +35,7 @@ if ($cards !== '') {
     lecture_cards::require_assets($cards, [
         'selector' => '#pdfquiz-personal-lecture',
         'progress' => practice_progress::configuration('pdf', $id, $questions),
-        'adaptive' => [
-            'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
-            'sesskey' => sesskey(),
-            'source' => 'pdf',
-            'itemid' => $id,
-        ],
+        'adaptive' => practice_progress::adaptive_options('pdf', $id),
     ]);
 } else if (!$islecture) {
     $quizquestions = practice_questions::from_content($content);
@@ -51,12 +46,7 @@ if ($cards !== '') {
         ];
         if ($isowner) {
             $practiceopts['progress'] = practice_progress::configuration('pdfquiz', $id, $quizquestions);
-            $practiceopts['adaptive'] = [
-                'url' => (new moodle_url('/local/pdfquiz/adaptive_quiz.php'))->out(false),
-                'sesskey' => sesskey(),
-                'source' => 'pdfquiz',
-                'itemid' => $id,
-            ];
+            $practiceopts['adaptive'] = practice_progress::adaptive_options('pdfquiz', $id);
         }
         $PAGE->requires->js_call_amd('local_pdfquiz/lecture_legacy', 'init', [$practiceopts]);
     }

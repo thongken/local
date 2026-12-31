@@ -42,7 +42,7 @@ class audio_source {
                 throw new \moodle_exception('audiouploadfailed', 'local_microlearning');
             }
             $size = (int)filesize($path);
-            self::validate($name, $mimeinfo->file($path) ?: '', $size);
+            self::validate($name, self::detect_upload_mimetype($mimeinfo, $name, $path), $size);
             if ($kind === 'record' && strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'wav') {
                 throw new \invalid_parameter_exception('Recordings must use WAV audio.');
             }
@@ -57,6 +57,49 @@ class audio_source {
             $hashes[] = $hash;
         }
         return $count === 1 ? $hashes[0] : sha1(implode('', $hashes));
+    }
+
+    /** Detect MP3 streams with a recorder metadata prefix that Fileinfo does not recognise. */
+    private static function detect_upload_mimetype(\finfo $mimeinfo, string $filename, string $path): string {
+        $mimetype = $mimeinfo->file($path) ?: '';
+        if ($mimetype !== 'application/octet-stream' || strtolower(pathinfo($filename, PATHINFO_EXTENSION)) !== 'mp3') {
+            return $mimetype;
+        }
+
+        $prefix = 'oppoMark//oppoMark';
+        $header = file_get_contents($path, false, null, 0, 128 * 1024);
+        if ($header === false || !str_starts_with($header, $prefix)) {
+            return $mimetype;
+        }
+
+        // The recorder places a JSON amplitude table before the MP3 data.
+        $metadatastart = strpos($header, '{', strlen($prefix));
+        if ($metadatastart === false || $metadatastart > strlen($prefix) + 4) {
+            return $mimetype;
+        }
+        $metadataend = strpos($header, '}', $metadatastart);
+        if ($metadataend === false) {
+            return $mimetype;
+        }
+        $metadata = json_decode(substr($header, $metadatastart, $metadataend - $metadatastart + 1), true, 8);
+        if (!is_array($metadata['full_amp'] ?? null) || !$metadata['full_amp']) {
+            return $mimetype;
+        }
+
+        // Look for MPEG Layer III frame headers and let Fileinfo check the candidate stream.
+        $offset = $metadataend + 1;
+        for ($attempt = 0; $attempt < 32; $attempt++) {
+            if (!preg_match('/\xff[\xe2\xe3\xf2\xf3\xfa\xfb][\x10-\xef]/', $header, $frame, PREG_OFFSET_CAPTURE, $offset)) {
+                break;
+            }
+            $framestart = $frame[0][1];
+            $detected = $mimeinfo->buffer(substr($header, $framestart, 8192));
+            if (in_array($detected, self::TYPES['mp3'], true)) {
+                return $detected;
+            }
+            $offset = $framestart + 1;
+        }
+        return $mimetype;
     }
 
     public static function validate(string $filename, string $mimetype, int $size): void {
