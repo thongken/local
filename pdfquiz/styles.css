@@ -1,5 +1,24 @@
-.pdfquiz-app {
-    max-width: 920px;
+/* Follow the available Moodle content column, including when a drawer is open. */
+.pdfquiz-app,
+.local-pdfquiz-lecture-cards,
+#pdfquiz-personal-quiz {
+    width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.pdfquiz-app > .card .form-select {
+    width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+}
+/* Stack the two controls when the form itself is too narrow for both. */
+.pq-framework-box .col-md-7 {
+    flex: 7 1 24rem;
+    min-width: 0;
+}
+.pq-framework-box .col-md-5 {
+    flex: 5 1 18rem;
+    min-width: 0;
 }
 .pdfquiz-app .pdfquiz-progress {
     display: flex;
@@ -15,9 +34,26 @@
 }
 .pdfquiz-app .pdfquiz-chip {
     font-size: 0.8rem;
+    white-space: normal;
 }
-.local-pdfquiz-lecture-cards {
-    max-width: 980px;
+.pdfquiz-app .badge,
+.local-pdfquiz-lecture-cards .badge,
+#pdfquiz-personal-quiz .badge {
+    white-space: normal;
+    text-align: start;
+}
+@media (max-width: 575.98px) {
+    .pdfquiz-app .pdfquiz-refine-bar .input-group {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.5rem;
+    }
+    .pdfquiz-app .pdfquiz-refine-bar .input-group > .form-control,
+    .pdfquiz-app .pdfquiz-refine-bar .input-group > .btn {
+        width: 100%;
+        margin: 0;
+        border-radius: var(--bs-border-radius, 0.375rem);
+    }
 }
 .local-pdfquiz-lecture-cards summary {
     cursor: pointer;

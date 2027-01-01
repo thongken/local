@@ -33,11 +33,29 @@
   font-weight: 500;
 }
 
-#ml-app:is([data-kind="audio"], [data-kind="record"]) {
-  max-width: 920px;
-}
-.ml-preview {
+/* Follow the Moodle content column rather than the browser viewport. */
+#ml-app:is([data-kind="audio"], [data-kind="record"]),
+[data-kind="savedlecture"],
+#ml-personal-quiz {
+  width: 100%;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+#ml-app > .card .form-select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.ml-framework-box .col-md-7 {
+  flex: 7 1 24rem;
+  min-width: 0;
+}
+.ml-framework-box .col-md-5 {
+  flex: 5 1 18rem;
+  min-width: 0;
+}
+#ml-app > form .d-flex.gap-2 {
+  flex-wrap: wrap;
 }
 .ml-preview .ml-refine-bar {
   background-color: #f8fbff;
@@ -46,7 +64,9 @@
   font-size: .8rem;
   white-space: normal;
 }
-.ml-preview .badge {
+.ml-preview .badge,
+[data-kind="savedlecture"] .badge,
+#ml-personal-quiz .badge {
   white-space: normal;
   text-align: start;
 }
@@ -59,9 +79,10 @@
   white-space: pre-wrap;
   overflow: auto;
 }
-@media (max-width: 575px) {
+@media (max-width: 575.98px) {
   .ml-refine-bar .input-group {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: .5rem;
   }
   .ml-refine-bar .input-group > :is(.form-control, .btn) {
