@@ -6,6 +6,7 @@ import { fullTranscript, groupParts } from './segmenter.js';
 import { planQuizParts } from './quizplan.js';
 import { generateQuiz } from './gemini.js';
 import { generateLecture } from './lecture.js';
+import { audioInfo, previewBar, previewCard, previewQuestion, previewSummary, segmentHeading } from './preview.js';
 import { createAssessmentSelector, renderAssessmentSummaryNode, renderQuestionBadgesNode } from './assessment_ui.js';
 import { callAjax } from './ajax.js';
 import { confirmDownload, onReadyEvent } from './modelmanager.js';
@@ -18,9 +19,9 @@ const button = (label, fn, style = 'primary') => el('button', {type: 'button', c
 const field = (label, input) => el('div', {class: 'mb-3'}, [
   el('label', {class: 'form-label fw-semibold', for: input.id}, label), input,
 ]);
-const card = (title, children) => el('section', {class: 'card mb-3'}, el('div', {class: 'card-body'}, [
-  el('h3', {class: 'h5 card-title'}, title), ...children,
-]));
+const sourceGroup = (title, children) => el('fieldset', {class: 'mb-3'}, [
+  el('legend', {class: 'form-label fw-bold fs-6'}, title), ...children,
+]);
 
 const VERDICT = {
   pass: ['success', 'Khớp với nguồn'],
@@ -92,34 +93,30 @@ class CourseQuiz {
     this.count = el('input', {id: 'ml-quiz-count', class: 'form-control', type: 'number', min: 1, max: 30, value: 10});
     this.apiKey = el('input', {id: 'ml-quiz-key', class: 'form-control', type: 'password', autocomplete: 'new-password', value: this.key.get()});
     this.remember = el('input', {id: 'ml-quiz-remember', type: 'checkbox', class: 'form-check-input', checked: this.key.isRemembered()});
-    this.note = el('textarea', {id: 'ml-quiz-note', class: 'form-control', rows: 3, placeholder: S.feedbackPlaceholder});
+    this.note = el('textarea', {id: 'ml-quiz-note', class: 'form-control', rows: 3, maxlength: 1000, placeholder: S.feedbackPlaceholder});
     const persist = () => this.key.set(this.apiKey.value, this.remember.checked);
     this.apiKey.addEventListener('input', persist); this.remember.addEventListener('change', persist);
     this.progressHost = el('div', {class: 'mb-3', role: 'status', 'aria-live': 'polite'});
     this.progress = new ProgressView(this.progressHost);
     this.error = el('div', {role: 'alert', tabindex: '-1'});
-    this.result = el('div', {'aria-live': 'polite'});
+    this.result = el('div', {class: 'ml-preview', 'aria-live': 'polite'});
     this.process = button(this.processLabel, () => this.run());
     this.cancel = button('Hủy xử lý', () => this.controller?.abort(), 'outline-secondary');
     this.cancel.classList.add('d-none');
     const sourceCard = this.opts.kind === 'audio' ? this.audioCard() : this.recordCard();
     this.assessmentSelector = createAssessmentSelector('ml-course-assess');
-    this.form = el('form', {}, [
+    this.form = el('form', {class: 'card shadow-sm mb-3'}, el('div', {class: 'card-body'}, [
+      field(this.isLecture ? 'Tiêu đề' : 'Tên bài trắc nghiệm', this.title),
+      field(this.isLecture ? 'Yêu cầu thêm cho bài giảng (không bắt buộc)' : 'Yêu cầu AI chỉnh sửa lại tóm tắt & quiz', this.note),
+      this.isLecture ? null : el('div', {class: 'col-md-4'}, field('Số câu hỏi (1–30)', this.count)),
+      this.assessmentSelector.node,
       sourceCard,
-      this.isLecture ? card('2. Thiết lập bài giảng', [field('Tên bài giảng', this.title)])
-        : card('2. Thiết lập bài trắc nghiệm', [field('Tên bài trắc nghiệm', this.title), field('Số câu hỏi (1–30)', this.count)]),
-      card('3. Khung đánh giá CodeLit (09 kỹ năng × 06 bậc Bloom) & Ghi chú AI', [
-        this.assessmentSelector.node,
-        field(this.isLecture ? 'Yêu cầu thêm'
-          : 'Yêu cầu thêm (ví dụ: câu hỏi khó hơn, tập trung vào phần X)', this.note),
-      ]),
-      card('4. Kết nối AI', [field(S.apiKeyLabel, this.apiKey), el('p', {class: 'form-text'}, S.apiKeyHelp),
-        el('div', {class: 'form-check mb-2'}, [this.remember,
-          el('label', {class: 'form-check-label', for: this.remember.id}, S.rememberKey)])]),
-      el('p', {class: 'text-muted'}, this.isLecture ? 'Bạn có thể xem và chỉnh sửa bản nháp trước khi công bố trong khóa học.'
-        : 'Sau khi tạo, bạn xem trước nội dung ngay tại đây rồi mới chọn lưu vào Moodle.'),
-      el('div', {class: 'd-flex gap-2 mb-3'}, [this.process, this.cancel]),
-    ]);
+      field(S.apiKeyLabel, this.apiKey),
+      el('div', {class: 'form-text'}, 'Khi kiểm chéo, khóa được gửi qua Moodle đến dịch vụ kiểm chéo.'),
+      el('div', {class: 'form-check mt-2 mb-3'}, [this.remember,
+        el('label', {class: 'form-check-label', for: this.remember.id}, S.rememberKey)]),
+      el('div', {class: 'd-flex gap-2'}, [this.process, this.cancel]),
+    ]));
     this.form.addEventListener('submit', event => { event.preventDefault(); this.run(); });
     mount(this.root, [this.form, this.error, this.progressHost, this.result]);
   }
@@ -131,10 +128,11 @@ class CourseQuiz {
     ]);
     this.file = el('input', {id: 'ml-quiz-file', type: 'file', class: 'form-control', accept: '.mp3,.wav,.m4a,.ogg', multiple: ''});
     const selected = el('ol', {class: 'small mt-2 mb-1', 'aria-live': 'polite'});
-    this.clearFile = button('Xóa file đã chọn', () => {
+    this.clearFile = button('Bỏ chọn tệp', () => {
       this.file.value = '';
       this.file.dispatchEvent(new Event('change'));
     }, 'outline-secondary');
+    this.clearFile.hidden = true;
     const fileField = el('div', {class: 'mb-3'}, [field(S.chooseFile, this.file), selected, this.clearFile]);
     this.source.addEventListener('change', () => {
       this.requestSignature = null;
@@ -144,6 +142,7 @@ class CourseQuiz {
       this.requestSignature = null;
       this.showError('');
       const files = Array.from(this.file.files);
+      this.clearFile.hidden = !files.length;
       mount(selected, files.map(file => el('li', {}, file.name)));
       if (!files.length) return;
       try {
@@ -153,7 +152,7 @@ class CourseQuiz {
         }
       } catch (error) { this.showError(error.message); }
     });
-    return card('1. Chọn nguồn tài liệu', [field(this.isLecture ? 'Nguồn audio' : 'Nguồn tạo câu hỏi', this.source), fileField,
+    return el('div', {class: 'mb-3'}, [field('Nguồn audio', this.source), fileField,
       el('p', {class: 'form-text'}, `Các tệp MP3, WAV, M4A, OGG được xử lý theo thứ tự trong danh sách. Tối đa ${this.opts.maxFiles} tệp, tổng ${Math.floor(this.opts.maxFileBytes / 1024 / 1024)} MB và ${Math.floor(this.opts.maxSeconds / 60)} phút.`),
       el('p', {class: 'form-text'}, 'Có thể chọn bất kỳ audio hợp lệ trong các tài nguyên File của khóa học, kể cả tệp đính kèm không phải file chính.'),
     ]);
@@ -173,9 +172,9 @@ class CourseQuiz {
     ]);
     this.recordStatus = el('p', {class: 'form-text mb-2', role: 'status'}, 'Đang kết nối micro…');
     this.process.disabled = true;
-    return card('1. Ghi âm nội dung bài học', [this.micIndicator, this.micMeter,
+    return sourceGroup('Ghi âm trực tiếp', [this.micIndicator, this.micMeter,
       this.recordStatus, el('div', {class: 'd-flex flex-wrap gap-2'}, [this.record, this.recordAgain]),
-      el('p', {class: 'form-text mt-2'}, `Ghi âm xong, điền thông tin bên dưới rồi bấm “${this.processLabel}”.`)]);
+      el('p', {class: 'form-text mt-2'}, `Sau khi dừng ghi âm, bấm “${this.processLabel}”.`)]);
   }
 
   setMicState(state, label) {
@@ -333,7 +332,8 @@ class CourseQuiz {
     const locked = value || !!this.quizDraft || !!this.created;
     this.form.querySelectorAll('input,select,textarea,button').forEach(input => { input.disabled = locked; });
     if (!value && this.quizDraft && !this.created) {
-      if (this.note) this.note.disabled = false;
+      if (this.isLecture) this.note.disabled = false;
+      this.apiKey.disabled = this.remember.disabled = false;
       this.assessmentSelector?.node?.querySelectorAll('input,select').forEach(input => { input.disabled = false; });
     }
     this.cancel.disabled = false;
@@ -502,40 +502,36 @@ class CourseQuiz {
     console.log('Dữ liệu thống kê dạng JSON:', metrics);
     console.groupEnd();
     this.processingMetrics = metrics;
+    this.elapsed = processingMs / 1000;
   }
 
-  renderDraft() {
-    if (this.isLecture) return this.renderLectureDraft();
+  renderDraft(notice = '') {
+    if (this.isLecture) return this.renderLectureDraft(notice);
     this.process.classList.add('d-none');
     this.cancel.classList.add('d-none');
-    this.note.disabled = false;
     const draft = this.quizDraft;
-    const summary = card('Tóm tắt (bản nháp, chưa lưu vào Moodle)', [
-      el('p', {}, draft.summary.short_summary),
-      el('ul', {}, draft.summary.main_points.map(p => el('li', {}, p))),
-    ]);
-    const segments = draft.segments.map(seg => card(`Phần ${seg.segment_index} (${seg.start_time}–${seg.end_time})`, [
-      el('p', {}, seg.segment_summary),
-      el('ol', {class: 'ps-3'}, seg.quiz.map(q => el('li', {class: 'mb-3'}, [
-        renderQuestionBadgesNode(q),
-        el('p', {class: 'fw-semibold mb-1'}, q.question),
-        verifyBadge(q),
-        el('ul', {class: 'list-unstyled mb-1'}, q.options.map(opt => el('li', {
-          class: opt === q.correct_answer ? 'text-success fw-semibold' : '',
-        }, (opt === q.correct_answer ? '✓ ' : '') + opt))),
-        el('p', {class: 'text-muted small mb-0'}, 'Giải thích: ' + q.explanation),
-      ]))),
-    ]));
-
-    this.saveBtn2 = button(S.saveBtn, () => this.saveToMoodle());
-    this.retryBtn2 = button(S.retryBtn, () => this.generateFromParts(null, ''), 'outline-secondary');
-    this.regenBtn2 = button(S.regenBtn, () => this.generateFromParts(draft, this.note.value.trim()), 'outline-primary');
-    this.startOverBtn = button('Làm lại từ đầu', () => this.resetAll(), 'outline-danger');
+    const count = draft.segments.reduce((n, part) => n + part.quiz.length, 0);
+    this.saveLabel = 'Lưu thành bài Trắc nghiệm Moodle (' + count + ')';
+    this.saveBtn2 = button(this.saveLabel, () => this.saveToMoodle(), 'success');
+    this.retryBtn2 = button('Tạo lại', () => this.generateFromParts(null, ''), 'sm btn-outline-secondary');
+    this.startOverBtn = button('Làm lại từ đầu', () => this.resetAll(), 'sm btn-outline-danger');
     this.verifyBtn = this.verifyButton();
-    const actions = el('div', {class: 'd-flex flex-wrap gap-2 mb-3'}, [this.saveBtn2, this.verifyBtn, this.retryBtn2, this.regenBtn2, this.startOverBtn]);
-
-    mount(this.result, [renderAssessmentSummaryNode(draft), verifyBanner(draft), summary, ...segments, actions]);
-    this.result.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    this.preview = previewBar({
+      heading: 'Xem trước tóm tắt & câu hỏi đã tạo (chưa lưu vào khóa học)',
+      actions: [this.verifyBtn, this.saveBtn2],
+      metadata: audioInfo(this.opts.kind, this.pendingQuiz.duration, draft.segments.length, this.elapsed),
+      refine: feedback => this.generateFromParts(draft, feedback),
+      extras: [this.retryBtn2, this.startOverBtn],
+      notice,
+    });
+    this.regenBtn2 = this.preview.submit;
+    const segments = draft.segments.map((seg, index) => previewCard(segmentHeading(seg, index), [
+      el('p', {class: 'ml-lecture-text'}, seg.segment_summary),
+      ...seg.quiz.map((q, i) => previewQuestion(q, i, {verification: verifyBadge(q)})),
+    ]));
+    mount(this.result, [this.preview.panel, renderAssessmentSummaryNode(draft), verifyBanner(draft),
+      previewSummary(draft.summary), ...segments]);
+    this.preview.panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
   renderLectureDraft(notice = '') {
@@ -544,7 +540,7 @@ class CourseQuiz {
     this.note.disabled = false;
     const draft = this.quizDraft;
     const {strings} = this.lectureEditor;
-    const summary = card('Tóm tắt (bản nháp, chưa công bố)', [
+    const summary = previewCard('Tóm tắt (bản nháp, chưa công bố)', [
       el('p', {class: 'ml-lecture-text'}, draft.summary.short_summary),
       el('ul', {}, draft.summary.main_points.map(point => el('li', {}, point))),
     ]);
@@ -574,7 +570,7 @@ class CourseQuiz {
           el('p', {class: 'text-success'}, 'Đáp án đúng: ' + question.correct_answer),
           el('p', {class: 'text-muted small ml-lecture-text'}, question.explanation),
         ]))));
-      return card(`Phần ${segment.segment_index} (${segment.start_time}–${segment.end_time})`, [
+      return previewCard(`Phần ${segment.segment_index} (${segment.start_time}–${segment.end_time})`, [
         el('p', {class: 'fw-semibold'}, lesson.title || segment.segment_summary),
         el('p', {class: 'text-muted ml-lecture-text'}, segment.segment_summary), ...children,
       ]);
@@ -609,10 +605,13 @@ class CourseQuiz {
   }
 
   setDraftBusy(value, activeBtn, busyLabel) {
-    [this.saveBtn2, this.retryBtn2, this.regenBtn2, this.startOverBtn, this.editLectureBtn, this.verifyBtn].forEach(button => {
-      if (button) button.disabled = value;
-    });
-    if (value && activeBtn) activeBtn.textContent = busyLabel;
+    if (value) {
+      this.activeControls = Array.from(this.result.querySelectorAll('button:enabled, input:enabled'));
+      this.activeControls.forEach(control => { control.disabled = true; });
+      if (activeBtn) activeBtn.textContent = busyLabel;
+    } else {
+      this.activeControls?.forEach(control => { control.disabled = false; });
+    }
   }
 
   /** Nút kiểm chéo: chỉ chạy khi giảng viên bấm, để không tốn token ngoài ý muốn. */
@@ -647,7 +646,7 @@ class CourseQuiz {
       }
       this.quizDraft = result.content;
       this.busy = false;
-      this.renderDraft();
+      this.renderDraft('Đã kiểm chéo câu hỏi với nguồn audio.');
     } catch (error) {
       this.showError(error.message);
       this.setDraftBusy(false);
@@ -658,11 +657,12 @@ class CourseQuiz {
   }
 
   async generateFromParts(previous, feedback) {
-    if (this.busy || this.editingLecture) return;
+    if (this.busy || this.editingLecture || this.created || !this.quizDraft) return;
+    if (!this.apiKey.value.trim()) return this.showError(S.errNoKey);
     this.busy = true; this.showError('');
     const activeBtn = previous ? this.regenBtn2 : this.retryBtn2;
     const busyLabel = previous ? S.regeneratingBtn : S.retryingBtn;
-    const normalLabel = previous ? S.regenBtn : S.retryBtn;
+    const normalLabel = activeBtn.textContent;
     this.setDraftBusy(true, activeBtn, busyLabel);
     this.controller = new AbortController();
     const signal = this.controller.signal;
@@ -676,7 +676,7 @@ class CourseQuiz {
         onRetry: attempt => this.progress.setStep(`Đang ${this.isLecture ? 'soạn bài giảng' : 'tạo câu hỏi'} (thử lại lần ${attempt})`)});
       signal.throwIfAborted();
       this.quizDraft = generated.content;
-      this.renderDraft();
+      this.renderDraft(previous ? 'AI đã cập nhật nội dung.' : 'Đã tạo lại nội dung.');
     } catch (error) {
       this.showError(error.name === 'AbortError' ? 'Đã hủy xử lý.' : error.message || String(error));
       this.setDraftBusy(false);
@@ -708,7 +708,7 @@ class CourseQuiz {
     } catch (error) {
       this.showError(error.message);
       this.setDraftBusy(false);
-      this.saveBtn2.textContent = this.isLecture ? this.lectureEditor.strings.savelecture : S.saveBtn;
+      this.saveBtn2.textContent = this.isLecture ? this.lectureEditor.strings.savelecture : this.saveLabel;
     } finally {
       this.busy = false;
     }

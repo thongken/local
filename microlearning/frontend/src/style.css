@@ -32,3 +32,41 @@
   border: 1px solid #c7d2fe;
   font-weight: 500;
 }
+
+#ml-app:is([data-kind="audio"], [data-kind="record"]) {
+  max-width: 920px;
+}
+.ml-preview {
+  overflow-wrap: anywhere;
+}
+.ml-preview .ml-refine-bar {
+  background-color: #f8fbff;
+}
+.ml-preview .ml-chip {
+  font-size: .8rem;
+  white-space: normal;
+}
+.ml-preview .badge {
+  white-space: normal;
+  text-align: start;
+}
+.ml-preview .ml-option-correct {
+  color: #198754;
+  font-weight: 600;
+}
+.ml-preview .ml-transcript {
+  max-height: 360px;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+@media (max-width: 575px) {
+  .ml-refine-bar .input-group {
+    display: grid;
+    gap: .5rem;
+  }
+  .ml-refine-bar .input-group > :is(.form-control, .btn) {
+    width: 100%;
+    margin: 0;
+    border-radius: var(--bs-border-radius, .375rem);
+  }
+}

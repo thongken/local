@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@ricky0123/vad-web": "^0.0.24",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.1.0"
   }
 }

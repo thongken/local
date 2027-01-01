@@ -7,7 +7,8 @@ import { fullTranscript, groupParts } from './segmenter.js';
 import { generateQuiz, GeminiError } from './gemini.js';
 import { generateLecture } from './lecture.js';
 import { lectureCards } from './lecture_cards.js';
-import { createAssessmentSelector, renderAssessmentSummaryNode, renderQuestionBadgesNode } from './assessment_ui.js';
+import { audioInfo, previewBar, previewCard, previewQuestion, previewSummary, segmentHeading } from './preview.js';
+import { createAssessmentSelector, renderAssessmentSummaryNode } from './assessment_ui.js';
 import { validateContent } from './validator.js';
 import { confirmDownload, onReadyEvent } from './modelmanager.js';
 import { ProgressView } from './progress.js';
@@ -52,22 +53,22 @@ class App {
         el('option', { value: m, selected: m === this.geminiModel ? '' : null }, m)));
     this.progressHost = el('div', { class: 'ml-progress-host' });
     this.progress = new ProgressView(this.progressHost);
-    this.resultHost = el('div', { class: 'ml-result-host mt-3' });
+    this.resultHost = el('div', { class: 'ml-result-host ml-preview mt-3' });
     this.errorHost = el('div', { class: 'ml-error-host' });
 
-    const keyCard = el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [
+    const keyCard = el('div', {class: 'mb-3'}, [
       el('label', { class: 'form-label fw-bold', for: 'ml-key' }, S.apiKeyLabel),
       this.apiKeyInput,
       el('div', { class: 'form-text' }, S.apiKeyHelp),
       el('div', { class: 'form-check mt-2' }, [this.rememberBox,
         el('label', { class: 'form-check-label', for: 'ml-remember' }, S.rememberKey)]),
-    ]));
+    ]);
 
     const sourceCard = this.kind === 'audio' ? this.renderFileSource() : this.renderRecordSource();
 
-    const titleCard = el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [
+    const titleCard = el('div', {class: 'mb-3'}, [
       el('label', { class: 'form-label fw-bold', for: 'ml-title' }, S.titleLabel), this.titleInput,
-    ]));
+    ]);
 
     this.assessmentSelector = createAssessmentSelector('ml-app-assess');
 
@@ -80,8 +81,10 @@ class App {
       this.isLecture ? S.lectureProcess : S.processBtn);
     this.cancelBtn = el('button', { class: 'btn btn-outline-secondary ms-2 d-none', onclick: () => this.onCancel() }, S.cancelBtn);
 
-    mount(this.root, [keyCard, sourceCard, titleCard, this.assessmentSelector.node, advanced,
-      el('div', {}, [this.processBtn, this.cancelBtn]), this.errorHost, this.progressHost, this.resultHost]);
+    const form = el('div', {class: 'card shadow-sm mb-3'}, el('div', {class: 'card-body'}, [
+      titleCard, this.assessmentSelector.node, sourceCard, keyCard, advanced, this.processBtn, this.cancelBtn,
+    ]));
+    mount(this.root, [form, this.errorHost, this.progressHost, this.resultHost]);
   }
 
   renderFileSource() {
@@ -90,11 +93,11 @@ class App {
       id: 'ml-file', multiple: '', onchange: event => {
         mount(selected, Array.from(event.target.files, file => el('li', {}, file.name)));
       } });
-    return el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [
+    return el('div', {class: 'mb-3'}, [
       el('label', { class: 'form-label fw-bold', for: 'ml-file' }, S.chooseFile), this.fileInput,
       el('p', {class: 'form-text mb-0'}, `Các tệp được xử lý theo thứ tự trong danh sách. Tổng dung lượng tối đa ${MAX_FILE_BYTES / 1048576} MB và thời lượng tối đa ${Math.floor(this.maxSeconds / 60)} phút.`),
       selected,
-    ]));
+    ]);
   }
 
   renderRecordSource() {
@@ -105,10 +108,10 @@ class App {
     this.recordStatus = el('div', { class: 'form-text', role: 'status' });
     this.recordHint = `Ghi âm sẽ tự dừng ở phút ${Math.floor(this.maxSeconds / 60)}.`;
     this.recordStatus.textContent = this.recordHint;
-    return el('div', { class: 'card mb-3' }, el('div', { class: 'card-body' }, [
+    return el('div', {class: 'mb-3'}, [
       el('div', {class: 'd-flex flex-wrap gap-2'}, [this.recordBtn, this.recordAgain]),
       this.recordStatus,
-    ]));
+    ]);
   }
 
   updateRecordingActions() {
@@ -263,19 +266,30 @@ class App {
     });
     this.controller?.signal.throwIfAborted();
     this.state.content = content; this.state.usage = usage;
-    await this.renderResult();
+    await this.renderResult(previous ? 'AI đã cập nhật nội dung.' : '');
   }
 
-  /** Vô hiệu hóa nút + đổi chữ sang trạng thái đang chạy trong lúc chờ promise, rồi khôi phục. */
   async withLoading(btn, loadingText, fn) {
+    if (this.processBtn.disabled || btn.disabled) return;
+    const controls = this.resultHost.querySelectorAll('button:enabled, input:enabled');
     const original = btn.textContent;
-    btn.disabled = true;
+    this.processBtn.disabled = true;
+    this.updateRecordingActions();
+    controls.forEach(control => { control.disabled = true; });
     btn.textContent = loadingText;
-    try { await fn(); }
-    finally { btn.disabled = false; btn.textContent = original; }
+    this.showError(null);
+    try {
+      await fn();
+    } finally {
+      this.processBtn.disabled = false;
+      this.updateRecordingActions();
+      controls.forEach(control => { control.disabled = false; });
+      btn.textContent = original;
+      this.progress.setStep('', null);
+    }
   }
 
-  async renderResult() {
+  async renderResult(notice = '') {
     const c = this.state.content;
     if (this.isLecture) {
       const heading = el('h2', {class: 'h4 mb-3', tabindex: '-1'}, this.state.title);
@@ -293,43 +307,31 @@ class App {
       heading.focus();
       return;
     }
-    const retryBtn = el('button', { class: 'btn btn-outline-primary',
-      onclick: () => this.withLoading(retryBtn, S.retryingBtn, () => this.retry()) }, S.retryBtn);
-    const feedback = el('textarea', { class: 'form-control mb-2', rows: 2, placeholder: S.feedbackPlaceholder });
-    const regenBtn = el('button', { class: 'btn btn-outline-primary',
-      onclick: () => this.withLoading(regenBtn, S.regeneratingBtn, () => this.regenerate(feedback.value)) }, S.regenBtn);
-    const saveBtn = el('button', { class: 'btn btn-success',
-      onclick: () => this.withLoading(saveBtn, S.savingBtn, () => this.save()) }, S.saveBtn);
+    const retry = el('button', {type: 'button', class: 'btn btn-sm btn-outline-secondary',
+      onclick: () => this.withLoading(retry, S.retryingBtn, () => this.retry())}, 'Tạo lại');
+    const save = el('button', {type: 'button', class: 'btn btn-success',
+      onclick: () => this.withLoading(save, S.savingBtn, () => this.save())}, S.saveBtn);
+    const bar = previewBar({
+      heading: this.state.title,
+      actions: [save],
+      metadata: audioInfo(this.kind, this.state.durationSec, c.segments.length) +
+        (this.state.sttElapsedSec ? ' · Nhận dạng ' + (this.state.device === 'wasm' ? 'CPU' : 'GPU') +
+          ': ' + this.state.sttElapsedSec.toFixed(1) + 's' : ''),
+      refine: text => this.withLoading(bar.submit, S.regeneratingBtn, () => this.regenerate(text)),
+      extras: [retry], notice,
+    });
     mount(this.resultHost, [
-      el('h3', {}, S.done),
-      el('p', { class: 'text-muted' }, this.sttTimingLine()),
-      renderAssessmentSummaryNode(c),
-      el('p', {}, c.summary.short_summary),
-      el('ul', {}, c.summary.main_points.map((p) => el('li', {}, p))),
-      ...c.segments.map((seg, i) => el('div', { class: 'card mb-2' }, el('div', { class: 'card-body' }, [
-        el('h5', {}, `Phần ${i + 1} (${seg.start_time} - ${seg.end_time})`),
-        el('p', {}, seg.segment_summary),
-        ...seg.quiz.map((q, j) => el('div', { class: 'border rounded p-2 mb-2' }, [
-          renderQuestionBadgesNode(q),
-          el('strong', {}, `${j + 1}. ${q.question}`),
-          el('ul', { class: 'mb-1 mt-1' }, q.options.map((o) => el('li', {
-            class: o === q.correct_answer ? 'text-success fw-semibold' : '',
-          }, (o === q.correct_answer ? '✓ ' : '') + o))),
-          el('p', { class: 'text-muted small mb-0' }, 'Giải thích: ' + (q.explanation || '')),
-        ])),
-      ]))),
-      el('div', { class: 'mb-2' }, [retryBtn]),
-      el('div', { class: 'mb-2' }, [feedback, regenBtn]),
-      saveBtn,
+      bar.panel, renderAssessmentSummaryNode(c), previewSummary(c.summary),
+      ...c.segments.map((seg, index) => previewCard(segmentHeading(seg, index), [
+        el('p', {class: 'ml-lecture-text'}, seg.segment_summary),
+        ...seg.quiz.map((q, i) => previewQuestion(q, i, {personal: true})),
+      ])),
+      el('details', {class: 'mb-3'}, [
+        el('summary', {}, 'Bản chép lời'),
+        el('pre', {class: 'ml-transcript border rounded p-3 mt-2 bg-light'}, this.state.transcript || ''),
+      ]),
     ]);
-  }
-
-  sttTimingLine() {
-    const sec = this.state.sttElapsedSec, dur = this.state.durationSec;
-    if (!sec || !dur) return '';
-    const ratio = dur / sec;
-    return `Nhận dạng giọng nói (${this.state.device === 'wasm' ? 'CPU' : 'GPU'}): ${sec.toFixed(1)}s cho ${dur}s audio `
-      + `(nhanh gấp ${ratio.toFixed(2)}x so với thời lượng thật${ratio < 1 ? ', tức CHẬM HƠN thời gian thực' : ''}).`;
+    bar.panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
   async retry() {
@@ -408,5 +410,5 @@ export async function init(root, opts) {
     }
     return;
   }
-  new App(root, opts);
+  return new App(root, opts);
 }

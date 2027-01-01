@@ -201,7 +201,7 @@ export function renderAssessmentSummaryNode(content) {
 
   const body = [
     el('div', { class: 'd-flex justify-content-between align-items-center flex-wrap gap-2 mb-2' }, [
-      el('strong', { class: 'small' }, 'Phân bố khung CodeLit (09 kỹ năng × 06 bậc Bloom)'),
+      el('strong', { class: 'small' }, 'Phân bố khung đánh giá (09 kỹ năng theo 06 bậc Bloom)'),
       gateNode,
     ]),
   ];
