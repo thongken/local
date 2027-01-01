@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import server
-from src.lecture_revision import requests_vietnamese_lecture
+from src.lecture_revision import requests_whole_lecture
 
 
 def card(page):
@@ -40,6 +40,8 @@ def translated(prompt, **kwargs):
     for name, data in blocks.items():
         if name == "summary":
             blocks[name] = {"short_summary": "Lý thuyết đồ thị", "main_points": ["Đỉnh và cạnh"]}
+        elif name.endswith("_segment_summary"):
+            blocks[name] = "Giới thiệu đỉnh và cạnh."
         elif name.endswith("_lesson"):
             blocks[name] = {
                 "title": data["title"].replace("Graphs", "Đồ thị"),
@@ -92,15 +94,20 @@ class LectureRevisionTest(unittest.TestCase):
             "Hãy dùng tiếng Việt", "Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt",
             "Viết tất cả bằng tiếng Việt, giữ tên riêng", "Viet lai toan bo bang tieng Viet va giai thich chi tiet",
             "Việt hóa bài giảng và câu hỏi",
+            "Viết toàn bộ bài giảng bằng tiếng Tây Ban Nha", "Viết toàn bộ bằng tiếng Pháp",
+            "Translate the entire lecture into Spanish", "Rewrite everything in English",
+            "Dịch từ tiếng Việt sang tiếng Anh", "Viết lại toàn bộ bài giảng bằng tiếng Việt và giải thích ví dụ",
         ):
             with self.subTest(feedback=feedback):
-                self.assertTrue(requests_vietnamese_lecture(feedback))
-        for feedback in ("Chỉ sửa câu hỏi bằng tiếng Việt", "Sửa tóm tắt bằng tiếng Việt", "Rewrite everything in English",
-                         "Không dịch sang tiếng Việt", "Dịch từ tiếng Việt sang tiếng Anh", "Giải thích kỹ hơn",
+                self.assertTrue(requests_whole_lecture(feedback))
+        for feedback in ("Chỉ sửa câu hỏi bằng tiếng Việt", "Sửa tóm tắt bằng tiếng Việt",
+                         "Không dịch sang tiếng Việt", "Giải thích kỹ hơn",
                          "Viết hoa tiêu đề", "Chi dich cau hoi sang tieng Viet",
-                         "Viết tất cả các câu hỏi bằng tiếng Việt", "Translate all quiz questions into Vietnamese"):
+                         "Viết tất cả các câu hỏi bằng tiếng Việt", "Translate all quiz questions into Vietnamese",
+                         "Chỉ sửa câu hỏi ôn tập của bài giảng bằng tiếng Tây Ban Nha",
+                         "Rewrite only the summary in Spanish"):
             with self.subTest(feedback=feedback):
-                self.assertFalse(requests_vietnamese_lecture(feedback))
+                self.assertFalse(requests_whole_lecture(feedback))
 
     def test_translates_all_visible_fields_and_preserves_answer_positions_and_source(self):
         response = self.submit()
@@ -114,7 +121,7 @@ class LectureRevisionTest(unittest.TestCase):
             self.assertEqual((segment["page_start"], segment["page_end"]), (2 * i, 2 * i + 1))
             self.assertEqual(segment["lesson"]["title"], f"Đồ thị {2 * i}")
             self.assertEqual(segment["lesson"]["teaching_text"], "Đồ thị gồm các đỉnh và cạnh.")
-            self.assertEqual(segment["segment_summary"], segment["lesson"]["teaching_text"])
+            self.assertEqual(segment["segment_summary"], "Giới thiệu đỉnh và cạnh.")
             self.assertEqual(segment["lesson"]["key_takeaways"], ["Cạnh nối các đỉnh."])
             self.assertEqual(segment["lesson"]["examples"], [{"title": "Thành phố", "explanation": "Mỗi thành phố là một đỉnh."}])
             self.assertEqual(segment["exercises"], [
@@ -138,6 +145,83 @@ class LectureRevisionTest(unittest.TestCase):
         self.assertIn("Draw a graph.", prompt)
         self.assertNotIn("obsolete review", prompt)
         self.assertNotIn("offline", prompt)
+
+    def test_spanish_updates_card_exercise_and_review_in_the_same_response(self):
+        self.request["feedback"] = "Viết toàn bộ bài giảng bằng tiếng Tây Ban Nha"
+
+        def spanish(prompt, **kwargs):
+            self.assertIn(self.request["feedback"], prompt)
+            self.assertNotIn("Dùng tiếng Việt", prompt)
+            blocks = json.loads(prompt.split("\nDỮ LIỆU:\n")[-1])
+            for name, block in blocks.items():
+                if name == "summary":
+                    blocks[name] = {"short_summary": "Teoría de grafos", "main_points": ["Vértices y aristas"]}
+                elif name.endswith("_segment_summary"):
+                    blocks[name] = "Introducción a los grafos."
+                elif name.endswith("_lesson"):
+                    block.update(title=block["title"].replace("Graphs", "Grafos"),
+                                 teaching_text="Un grafo está formado por vértices y aristas.",
+                                 key_takeaways=["Las aristas conectan los vértices."],
+                                 examples=[{"title": "Ciudades", "explanation": "Cada ciudad representa un vértice."}])
+                elif name.endswith("_exercises"):
+                    block[0].update(instruction="Dibuja un grafo.", expected_answer="Dos ciudades",
+                                    solution="Conecta los dos vértices.")
+                elif name.endswith("_quiz"):
+                    for question in block:
+                        question.update(
+                            question="¿Qué representa un vértice?" if question["correct_answer"] == "B"
+                            else "¿Qué conecta los vértices?",
+                            options=["Una arista", "Un nodo", "Un camino", "Un ciclo"],
+                            explanation="Un nodo es un vértice.",
+                            option_explanations=["Una arista conecta.", "Un nodo es un vértice.",
+                                                 "Un camino une nodos.", "Un ciclo es cerrado."],
+                            cognitive_rationale="Reconocer el concepto.",
+                        )
+            return blocks
+
+        self.llm.side_effect = spanish
+        response = self.submit()
+        self.assertEqual(response.status_code, 200, response.text)
+        content = response.json()["content"]
+        self.assertEqual(content["summary"]["short_summary"], "Teoría de grafos")
+        self.assertEqual(content["coverage"], self.request["content"]["coverage"])
+        last = content["segments"][-1]
+        self.assertEqual(last["segment_summary"], "Introducción a los grafos.")
+        self.assertEqual(last["lesson"]["title"], "Grafos 4")
+        self.assertIn("formado por", last["lesson"]["teaching_text"])
+        self.assertEqual(last["lesson"]["key_takeaways"], ["Las aristas conectan los vértices."])
+        self.assertEqual(last["lesson"]["examples"][0]["title"], "Ciudades")
+        self.assertEqual(last["exercises"][0], {
+            "instruction": "Dibuja un grafo.", "expected_answer": "Dos ciudades", "solution": "Conecta los dos vértices.",
+        })
+        self.assertEqual([q["correct_answer"] for q in last["quiz"]], ["Un nodo", "Una arista"])
+        self.assertEqual(last["quiz"][0]["option_explanations"][1], "Un nodo es un vértice.")
+
+        def incomplete_spanish(prompt, **kwargs):
+            result = spanish(prompt, **kwargs)
+            result["card_2_exercises"][0]["solution"] = "Hãy nối hai đỉnh của đồ thị bằng một cạnh."
+            return result
+
+        self.llm.side_effect = incomplete_spanish
+        response = self.submit()
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertNotIn("content", response.json())
+        self.assertIn("tiếng Việt", response.json()["detail"])
+
+    def test_english_output_allows_english_prose(self):
+        self.request["feedback"] = "Rewrite the entire lecture in English"
+
+        def english(prompt, **kwargs):
+            blocks = json.loads(prompt.split("\nDỮ LIỆU:\n")[-1])
+            blocks["summary"] = {
+                "short_summary": "This is an introduction to graph theory.", "main_points": ["Vertices and edges"],
+            }
+            return blocks
+
+        self.llm.side_effect = english
+        response = self.submit()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("made up", response.json()["content"]["segments"][0]["lesson"]["teaching_text"])
 
     def test_long_lecture_keeps_last_card_and_teacher_edits(self):
         cards = [card(i) for i in range(1, 7)]
@@ -211,7 +295,8 @@ class LectureRevisionTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(review.call_args.kwargs["questions"][0]["correct_answer"], "Nút")
         self.assertIn(self.request["feedback"], review.call_args.kwargs["user_message"])
-        self.assertIn("Vietnamese", review.call_args.kwargs["user_message"])
+        self.assertIn("language of the revised questions", review.call_args.kwargs["user_message"])
+        self.assertFalse(review.call_args.kwargs["allow_repair"])
 
     @patch.object(server, "verify_and_repair_quiz_batch", return_value=([], "ai_verified"))
     def test_incomplete_quality_review_keeps_the_entire_old_preview(self, _review):
@@ -221,13 +306,13 @@ class LectureRevisionTest(unittest.TestCase):
         self.assertNotIn("content", response.json())
 
     @patch.object(server, "verify_and_repair_quiz_batch")
-    def test_english_quality_repair_is_flagged_instead_of_overwriting_translation(self, review):
-        def repair(questions, **kwargs):
+    def test_quality_audit_does_not_request_repair_of_a_revised_question(self, review):
+        def audit(questions, allow_repair, **kwargs):
+            self.assertFalse(allow_repair)
             revised = copy.deepcopy(questions)
-            revised[0]["question"] = "Which of the following represents a vertex?"
-            revised[0]["quality"] = {"repaired": True, "passed": True}
+            revised[0]["quality"] = {"repaired": False, "passed": False, "issues": ["Cần duyệt."]}
             return revised, "ai_verified"
-        review.side_effect = repair
+        review.side_effect = audit
         self.request["content"]["assessment_meta"]["quality_check_enabled"] = True
         response = self.submit()
         self.assertEqual(response.status_code, 200, response.text)

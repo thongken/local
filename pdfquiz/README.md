@@ -33,7 +33,7 @@ Luồng PDF lecture xử lý toàn bộ khoảng trang đã chọn. Nội dung �
 
 Nếu một lần gọi Gemini cho bài tập bị rate limit, hệ thống dùng bài tập dự phòng dựa trên nội dung nguồn thay vì làm hỏng toàn bộ bài giảng.
 
-Trong bản xem trước, chọn **Viết toàn bộ bài giảng bằng tiếng Việt** rồi bấm **Chỉnh sửa bằng AI** để đổi cả tóm tắt, nội dung thẻ, ví dụ, bài tập, câu hỏi và lời giải. Thao tác này dùng bản nháp hiện tại, kể cả phần giảng viên đã sửa. Bài dài có thể cần nhiều lượt gọi AI. Nếu một lượt trả thiếu nội dung, hệ thống giữ bản nháp cũ.
+Trong bản xem trước, chọn **Viết toàn bộ bài giảng bằng tiếng Việt** hoặc nhập yêu cầu như **Viết toàn bộ bài giảng bằng tiếng Tây Ban Nha**, rồi bấm **Chỉnh sửa bằng AI**. Hệ thống chỉnh cả tóm tắt, nội dung thẻ, ví dụ, bài tập, lời giải và câu hỏi ôn tập từ bản nháp hiện tại, kể cả phần giảng viên đã sửa. Bài dài có thể cần nhiều lượt gọi AI. Nếu một lượt trả thiếu nội dung, hệ thống giữ bản nháp cũ.
 
 ### Kiểm chéo quiz bằng model thứ hai (chạy khi bấm nút)
 

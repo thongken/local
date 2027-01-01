@@ -58,7 +58,7 @@ from src.ai_router import (
     refine_summary_and_quiz,
     verify_and_repair_quiz_batch,
 )
-from src.lecture_revision import LectureRevisionError, requests_vietnamese_lecture, revise_lecture, reviewed_translation
+from src.lecture_revision import LectureRevisionError, requests_whole_lecture, revise_lecture
 from src.verifier import (
     DEFAULT_VERIFY_MODEL,
     VerificationBudget,
@@ -980,8 +980,8 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
     start_time = time.time()
     is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
     orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
-    full_vietnamese = is_lecture and requests_vietnamese_lecture(req.feedback)
-    if full_vietnamese:
+    full_revision = is_lecture and requests_whole_lecture(req.feedback)
+    if full_revision:
         try:
             summary, segments_out = revise_lecture(req.content, req.feedback, effective_model, effective_key)
         except LectureRevisionError as error:
@@ -1033,15 +1033,14 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
             model=effective_model,
             api_key=effective_key,
             user_message=(
-                "The requested language is Vietnamese even if the original PDF is in English. "
-                "Assess clarity and write all repairs in Vietnamese. " + req.feedback
-                if full_vietnamese else req.feedback
+                "Judge clarity in the language of the revised questions even if the source is in a different language. "
+                + req.feedback if full_revision else req.feedback
             ),
+            # Keep the revised wording and answer positions while recomputing quality metadata.
+            allow_repair=not full_revision,
         )
-        if full_vietnamese:
-            if len(verified_qs) != len(all_refined_qs):
-                raise HTTPException(status_code=502, detail="AI rà soát thiếu câu hỏi. Bản nháp cũ được giữ nguyên.")
-            verified_qs = [reviewed_translation(q, checked) for q, checked in zip(all_refined_qs, verified_qs)]
+        if full_revision and len(verified_qs) != len(all_refined_qs):
+            raise HTTPException(status_code=502, detail="AI rà soát thiếu câu hỏi. Bản nháp cũ được giữ nguyên.")
         cursor = 0
         for seg in segments_out:
             cnt = len(seg.get("quiz", []))

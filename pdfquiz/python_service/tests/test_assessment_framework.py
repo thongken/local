@@ -401,7 +401,7 @@ class AssessmentFrameworkTest(unittest.TestCase):
         }
         response = TestClient(server.app).post("/api/v1/refine-pdf", json={
             "extracted_text": "Encapsulation hides internal state behind a public interface.",
-            "feedback": "Rewrite everything in English",
+            "feedback": "Rewrite the summary and review questions in English",
             "num_questions": 3,
             "api_key": "offline",
             "output_type": "lecture",
