@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-function chooserHarness() {
+function chooserHarness(legacy = false) {
   let plugin, model, hiddenCallback, shown = false, hidden = false;
   const modules = {
     'core/modal': {create: async () => ({show() { assert.ok(hidden); shown = true; }})},
@@ -17,6 +17,12 @@ function chooserHarness() {
     URL, window,
     define(name, dependencies, factory) { plugin = factory(...dependencies.map(name => modules[name])); },
   });
+  if (legacy) {
+    modules['local_microlearning/quizchooser'] = plugin;
+    vm.runInNewContext(readFileSync(new URL('../../../pdfquiz/amd/build/quizchooser.min.js', import.meta.url), 'utf8'), {
+      define(name, dependencies, factory) { plugin = factory(...dependencies.map(name => modules[name])); },
+    });
+  }
   const modal = {getRoot: () => ({one(event, callback) { hiddenCallback = callback; }}),
     hide() { hidden = true; hiddenCallback(); }};
   return {plugin, modal, window, state: () => ({model, shown})};
@@ -29,9 +35,8 @@ test('shipped AMD chooser preserves the normal form and destination for audio, r
   const {model, shown} = harness.state();
   assert.equal(model.choices.length, 4); assert.ok(shown);
   assert.equal(model.choices[0].url, original);
-  assert.equal(model.choices[3].label, 'local_pdfquiz:quizpdf');
-  assert.equal(model.choices[3].description, 'local_pdfquiz:quizpdfhelp');
-  for (const [index, plugin, kind] of [[1, 'microlearning', 'audio'], [2, 'microlearning', 'record'], [3, 'pdfquiz', null]]) {
+  assertOrder(model, 'quiz');
+  for (const [index, plugin, kind] of [[1, 'pdfquiz', null], [2, 'microlearning', 'audio'], [3, 'microlearning', 'record']]) {
     const url = new URL(model.choices[index].url);
     assert.equal(url.pathname, `/local/${plugin}/quiz.php`);
     assert.equal(url.searchParams.get('courseid'), '2');
@@ -69,6 +74,11 @@ test('audio and recording lecture routes keep the selected Moodle 5.3 section', 
   await harness.plugin.open(original, harness.modal, 'lecture');
   const {model, shown} = harness.state();
   assert.ok(shown);
+  assertOrder(model, 'lecture');
+  assert.equal(model.choices[0].url, original);
+  const pdf = new URL(model.choices[1].url);
+  assert.equal(pdf.pathname, '/local/pdfquiz/lecture.php');
+  assert.equal(pdf.searchParams.get('sectionid'), '15');
   for (const kind of ['audio', 'record']) {
     const choice = model.choices.find(choice => new URL(choice.url).searchParams.get('kind') === kind);
     const url = new URL(choice.url);
@@ -77,5 +87,23 @@ test('audio and recording lecture routes keep the selected Moodle 5.3 section', 
     assert.equal(url.searchParams.get('sectionid'), '15');
     assert.equal(url.searchParams.has('section'), false);
     assert.equal(url.searchParams.get('beforemod'), '17');
+  }
+});
+
+function assertOrder(model, kind) {
+  const keys = kind === 'quiz'
+    ? ['local_microlearning:quizmanual', 'local_pdfquiz:quizpdf', 'local_microlearning:quizdocument', 'local_microlearning:quizrecord']
+    : ['local_pdfquiz:lecturemanual', 'local_pdfquiz:lecturepdf', 'local_microlearning:lectureaudio', 'local_microlearning:lecturerecord'];
+  assert.deepEqual(Array.from(model.choices, c => c.label), keys);
+  assert.deepEqual(Array.from(model.choices, c => c.description), keys.map(key => key + 'help'));
+}
+
+test('both entry points use two columns on desktop and stack the same four choices on phones', async () => {
+  const template = readFileSync(new URL('../../templates/quizchooser.mustache', import.meta.url), 'utf8');
+  assert.match(template, /{{#choices}}\s*<div class="col-12 col-md-6">/);
+  for (const kind of ['quiz', 'lecture']) {
+    const harness = chooserHarness(true);
+    await harness.plugin.open('https://moodle.test/course/mod.php?id=2&section=1', harness.modal, kind);
+    assertOrder(harness.state().model, kind);
   }
 });
