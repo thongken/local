@@ -49,6 +49,8 @@ if (!$sources && trim($extractedtext) === '') {
     throw new invalid_parameter_exception('A source text is required.');
 }
 
+// Do not hold the user's Moodle session while the verifier waits for the AI service.
+\core\session\manager::write_close();
 $result = pdf_client::verify_content($content, $sources, $extractedtext, [
     'api_key' => trim(optional_param('apikey', '', PARAM_RAW)),
     'model' => trim(optional_param('model', '', PARAM_TEXT)),

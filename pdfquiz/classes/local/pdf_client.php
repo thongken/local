@@ -219,6 +219,7 @@ class pdf_client {
         $payload = [
             'content' => $content,
             'sources' => array_values(array_map('strval', $sources)),
+            'timeout_seconds' => self::timeout(),
             'extracted_text' => $extractedtext,
             'model' => trim((string)($options['model'] ?? '')) ?: self::default_model(),
             'api_key' => self::resolve_api_key((string)($options['api_key'] ?? '')),

@@ -344,6 +344,32 @@ def call_text_llm(prompt: str, model: str = TEXT_MODEL, max_tokens: int = MAX_OU
     return safe_litellm_call(model, [{"role": "user", "content": prompt}], max_tokens, api_key=api_key, json_output=json_output)
 
 
+def call_verifier_llm(prompt: str, *, model: str, api_key: str, max_tokens: int,
+                      response_format: dict, deadline: float | None = None) -> dict:
+    """Make one bounded call. The verifier alone decides which questions to retry."""
+    remaining = LLM_CALL_TIMEOUT if deadline is None else min(LLM_CALL_TIMEOUT, deadline - time.monotonic())
+    if remaining <= 0:
+        raise TimeoutError("Verification deadline reached")
+    kwargs = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "response_format": response_format,
+        "max_tokens": max_tokens,
+        "timeout": remaining,
+        "num_retries": 0,
+        "drop_params": False,
+    }
+    if api_key:
+        kwargs["api_key"] = api_key
+    # Reserve space for JSON and avoid raising the default thinking level of Flash-Lite.
+    if model.lower() == "gemini/gemini-3.6-flash":
+        kwargs["reasoning_effort"] = "minimal"
+    elif model.lower() == "gemini/gemini-3.8-flash":
+        kwargs["reasoning_effort"] = "low"
+    response = litellm.completion(**kwargs)
+    return _parse_json_response(response.choices[0].message.content)
+
+
 def call_vision_llm(
     prompt: str,
     image_bytes: bytes,

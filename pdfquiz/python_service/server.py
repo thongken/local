@@ -61,6 +61,7 @@ from src.ai_router import (
 from src.lecture_revision import LectureRevisionError, requests_vietnamese_lecture, revise_lecture, reviewed_translation
 from src.verifier import (
     DEFAULT_VERIFY_MODEL,
+    VerificationBudget,
     summarize as summarize_verification,
     verify_and_repair,
     verify_questions,
@@ -1135,6 +1136,7 @@ class VerifyRequest(BaseModel):
     api_key: str = ""
     verify_model: str = ""
     verify_api_key: str = ""
+    timeout_seconds: int = Field(300, ge=1)
 
 
 @app.post("/api/v1/verify-quiz")
@@ -1144,27 +1146,41 @@ def verify_quiz_endpoint(req: VerifyRequest) -> dict:
     segments = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
     if not segments:
         raise HTTPException(status_code=400, detail="Content has no segments to verify.")
-    start_time = time.time()
+    start_time = time.monotonic()
+    # Leave room for PHP to receive a partial report even when a provider is slow.
+    budget = VerificationBudget(deadline=start_time + max(1, req.timeout_seconds - 5))
     verified_segments = []
+    by_source: dict[str, list[dict]] = {}
     for index, segment in enumerate(segments):
-        quiz = segment.get("quiz") if isinstance(segment, dict) and isinstance(segment.get("quiz"), list) else []
-        clean = [{k: v for k, v in q.items() if k != "verification"} for q in quiz if isinstance(q, dict)]
-        if not clean:
+        if not isinstance(segment, dict):
+            raise HTTPException(status_code=400, detail="Invalid verification segment.")
+        quiz = segment.get("quiz") or []
+        if not isinstance(quiz, list) or any(not isinstance(q, dict) for q in quiz):
+            raise HTTPException(status_code=400, detail="Invalid quiz questions.")
+        if not quiz:
             verified_segments.append(segment)
             continue
         source = req.sources[index] if index < len(req.sources) and req.sources[index].strip() else req.extracted_text
         if not source.strip():
             raise HTTPException(status_code=400, detail=f"No source text for segment {index + 1}.")
+        clean = [{k: v for k, v in q.items() if k != "verification"} for q in quiz]
+        verified_segments.append({**segment, "quiz": clean})
+        # PDF cards share their source. Audio and recording transcripts stay separate.
+        by_source.setdefault(source, []).extend(clean)
+
+    for source, questions in by_source.items():
         verdicts = verify_questions(
-            source, clean, model=verifier["model"], api_key=verifier["api_key"], source_limit=80000,
+            source, questions, model=verifier["model"], api_key=verifier["api_key"],
+            source_limit=80000, budget=budget,
         )
-        verified_segments.append({**segment, "quiz": [{**q, "verification": v} for q, v in zip(clean, verdicts)]})
+        for question, verdict in zip(questions, verdicts, strict=True):
+            question["verification"] = verdict
     summary = summarize_verification(
         [seg.get("quiz", []) for seg in verified_segments if isinstance(seg, dict)],
         verifier["model"], (req.model or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)), 0,
     )
     return {
-        "processing_time_seconds": round(time.time() - start_time, 2),
+        "processing_time_seconds": round(time.monotonic() - start_time, 2),
         "content": {**req.content, "segments": verified_segments, "verification": summary},
     }
 

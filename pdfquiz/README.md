@@ -47,6 +47,8 @@ Trong bản xem trước, chọn **Viết toàn bộ bài giảng bằng tiếng
 
 Tuỳ chọn *Always verify automatically when generating* trong trang quản trị bật chế độ tự kiểm chéo ngay khi sinh nội dung; câu không đạt được sinh lại một lần.
 
+Khi bấm **Kiểm chéo bằng AI**, dịch vụ yêu cầu model trả JSON theo cấu trúc cố định. Mỗi lượt gửi tối đa 10 câu chung nguồn. Các đoạn chép lời khác nhau được kiểm tra riêng. Nếu AI trả thiếu câu, sai định dạng hoặc gặp lỗi tạm thời, dịch vụ chỉ thử lại các câu chưa có kết luận, tối đa một lần mỗi câu. Những câu đã khớp nguồn hoặc cần xem lại vẫn giữ kết quả. Khi hết thời gian, sai khóa hoặc chạm hạn mức, các câu chưa xác minh được sẽ hiển thị **Chưa kiểm tra**.
+
 **Chỉnh vai trò của model kiểm tra bằng `SKILL.md`**: sửa file `python_service/skills/quiz-verifier/SKILL.md` (ví dụ đổi "tiến sĩ" thành vai trò hoặc tiêu chuẩn chấm khác). File được đọc lại ở mỗi lần bấm, không cần khởi động lại dịch vụ. Phần định dạng JSON và quy tắc chấm mù nằm trong code nên sửa SKILL.md không làm hỏng kết quả. Dùng biến `PDFQUIZ_VERIFY_SKILL` để trỏ tới file khác.
 
 Cấu hình: `PDFQUIZ_VERIFY_MODEL` trong `python_service/.env`, hoặc các mục *Verifier model*, *Verifier API key* trong trang quản trị Moodle (model ngoài Gemini cần key riêng, ví dụ Groq: `groq/openai/gpt-oss-120b`). Nút ở luồng Audio/Record yêu cầu plugin `local_pdfquiz` đã cài. Test: `cd python_service && python -m unittest tests.test_verifier -v`.
