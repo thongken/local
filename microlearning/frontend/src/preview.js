@@ -49,6 +49,38 @@ export function previewQuestion(q, index, {personal = false, verification = null
   ]);
 }
 
+/** A teacher can inspect the full lesson, exercises and review questions before publishing. */
+export function previewLesson(segment, strings) {
+  const lesson = segment.lesson || {};
+  const examples = Array.isArray(lesson.examples) ? lesson.examples : [];
+  const exercises = segment.exercises || [];
+  return [
+    el('div', {class: 'alert alert-light border mb-3'}, [
+      el('h4', {class: 'h6'}, lesson.title || segment.segment_summary),
+      el('div', {class: 'mb-2 ml-lecture-text'}, lesson.teaching_text || segment.segment_summary),
+      examples.length ? el('h4', {class: 'h6 mt-3'}, 'Ví dụ') : null,
+      ...examples.map(example => el('div', {class: 'mb-2'}, [
+        el('strong', {}, example.title || ''),
+        el('div', {class: 'ml-lecture-text'}, example.explanation || ''),
+      ])),
+      lesson.key_takeaways?.length ? el('h4', {class: 'h6 mt-3'}, 'Điểm cần nhớ') : null,
+      lesson.key_takeaways?.length ? el('ul', {}, lesson.key_takeaways.map(point => el('li', {}, point))) : null,
+    ]),
+    el('h4', {class: 'h6 mt-3'}, strings.lectureexercises),
+    ...exercises.map((exercise, index) => el('div', {class: 'border rounded p-3 mb-2'}, [
+      el('h5', {class: 'h6 ml-lecture-text'}, (index + 1) + '. ' + exercise.instruction),
+      exercise.expected_answer ? el('p', {class: 'small mb-1 ml-lecture-text'}, [
+        el('strong', {}, strings.lectureexerciseexpected + ': '), exercise.expected_answer,
+      ]) : null,
+      exercise.solution ? el('details', {}, [
+        el('summary', {}, strings.lectureexercisesolution),
+        el('p', {class: 'mt-2 mb-0 ml-lecture-text'}, exercise.solution),
+      ]) : null,
+    ])),
+    segment.quiz?.length ? el('h4', {class: 'h6 mt-3'}, strings.lecturequiz) : null,
+  ];
+}
+
 export function segmentHeading(segment, index) {
   const times = segment.start_time && segment.end_time ? ' (' + segment.start_time + '–' + segment.end_time + ')' : '';
   return 'Phần ' + (index + 1) + times;

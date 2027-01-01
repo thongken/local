@@ -93,3 +93,64 @@ test('personal preview keeps the transcript and hides answers until opened', asy
   assert.match(root.querySelector('.ml-refine-bar').textContent, /Lưu vào lịch sử/);
   assert.equal(root.querySelector('img,b'), null);
 });
+
+function lesson() {
+  const content = quiz();
+  content.output_type = 'lecture';
+  Object.assign(content.segments[0], {
+    lesson: {title: 'Algorithms', teaching_text: 'Teaching', key_takeaways: ['Point'],
+      examples: [{title: 'Example', explanation: 'Details'}]},
+    exercises: [{instruction: 'Task', expected_answer: 'Answer', solution: 'Solution'}],
+  });
+  return content;
+}
+
+test('lecture preview keeps the PDF action order, expandable solutions and manual edits', t => {
+  const root = page(t);
+  const strings = {lectureeditbutton: 'Chỉnh sửa nội dung', savelecture: 'Công bố bài giảng',
+    lectureexercises: 'Bài tập', lecturequiz: 'Câu hỏi ôn tập', lectureexercisesolution: 'Lời giải tham khảo',
+    lectureexerciseexpected: 'Đáp án mong đợi', lectureeditapplied: 'Applied'};
+  const editor = {open(host, content, labels, apply, cancel, options) {
+    assert.equal(host, app.result);
+    assert.ok(options.requireLectureFields);
+    apply({...content, summary: {short_summary: 'Edited', main_points: ['Point']}});
+  }};
+  const app = course(root, {kind: 'audio', outputType: 'lecture', maxSeconds: 60, maxFileBytes: 1024,
+    verifyUrl: '/verify'}, {strings, editor});
+  app.pendingQuiz = {duration: 9};
+  app.parts = [{text: 'Source'}];
+  app.quizDraft = lesson();
+  app.renderDraft();
+  app.lock(false);
+  const actions = Array.from(app.preview.panel.querySelectorAll('button')).slice(0, 3);
+  assert.deepEqual(actions.map(btn => btn.textContent), ['Chỉnh sửa nội dung', 'Kiểm chéo bằng AI',
+    'Công bố bài giảng (1 Bài tập, 2 Câu hỏi ôn tập)']);
+  assert.equal(app.result.querySelector('details').open, false);
+  assert.match(app.result.textContent, /Teaching.*Ví dụ.*Example.*Điểm cần nhớ.*Point/);
+  assert.equal(app.verifyBtn.disabled, false);
+  app.editLectureBtn.click();
+  assert.equal(app.quizDraft.summary.short_summary, 'Edited');
+  assert.equal(app.editingLecture, false);
+  assert.equal(document.activeElement, app.editLectureBtn);
+  assert.match(app.result.textContent, /Applied/);
+  app.quizDraft.segments[0].exercises = [];
+  app.renderDraft();
+  assert.equal(app.saveBtn2.disabled, true);
+  assert.ok(app.result.querySelector('.alert-warning'));
+});
+
+test('personal lecture uses interactive cards and retains history save callback', async t => {
+  const root = page(t);
+  const keys = [];
+  const practiceModule = {renderer: async ({source, saveDraft}) => {
+    assert.equal(source, 'audio');
+    assert.equal(typeof saveDraft, 'function');
+    return (question, key) => { keys.push(key); return document.createElement('input'); };
+  }};
+  const app = await personal(root, {kind: 'audio', outputType: 'lecture', practiceModule});
+  Object.assign(app.state, {title: 'Lesson', content: lesson(), durationSec: 9});
+  await app.renderResult();
+  assert.deepEqual(keys, ['0-0', '0-1']);
+  assert.match(app.resultHost.textContent, /Lưu vào lịch sử/);
+  assert.equal(app.resultHost.querySelectorAll('article input').length, 2);
+});

@@ -292,7 +292,7 @@ class App {
   async renderResult(notice = '') {
     const c = this.state.content;
     if (this.isLecture) {
-      const heading = el('h2', {class: 'h4 mb-3', tabindex: '-1'}, this.state.title);
+      const heading = el('h2', {class: 'h5 mt-4 mb-3', tabindex: '-1'}, this.state.title);
       const status = el('div', {class: 'mt-2', role: 'status'});
       const args = {
         kind: this.kind, title: this.state.title, transcript: this.state.transcript || '', content: JSON.stringify(c),
