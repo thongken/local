@@ -7,6 +7,12 @@ defined('MOODLE_INTERNAL') || die();
 class lecture_cards {
     public static function render(array $content, bool $audio = false): string {
         global $OUTPUT;
+        $context = self::context($content, $audio);
+        return $context ? $OUTPUT->render_from_template('local_pdfquiz/lecture_cards', $context) : '';
+    }
+
+    /** Shared, escaped-by-Mustache view data for published pages and restored browser drafts. */
+    public static function context(array $content, bool $audio = false): array {
 
         $sections = [];
         $segments = $content['segments'] ?? [];
@@ -58,19 +64,19 @@ class lecture_cards {
             ];
         }
         if (!$sections) {
-            return '';
+            return [];
         }
         $summary = is_array($content['summary'] ?? null) ? $content['summary'] : [];
         $summarytext = self::text($summary['short_summary'] ?? '');
         $summarypoints = self::lines($summary['main_points'] ?? []);
 
-        return $OUTPUT->render_from_template('local_pdfquiz/lecture_cards', [
+        return [
             'sections' => $sections,
             'summarytext' => $summarytext,
             'summarypoints' => $summarypoints,
             'hassummary' => $summarytext !== '' || $summarypoints,
             'hassummarypoints' => (bool)$summarypoints,
-        ]);
+        ];
     }
 
     private static function text($value): string {

@@ -29,6 +29,7 @@ $PAGE->navbar->add($title);
 $maxbytes = min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes, $course->maxbytes));
 
 $PAGE->requires->js_call_amd('local_pdfquiz/coursequiz', 'init', [[
+    'userid' => (int)$USER->id,
     'courseid' => $courseid,
     'section' => $section,
     'beforemod' => $beforemod,

@@ -61,11 +61,16 @@ $result = [
 if ($outputtype === 'lecture') {
     $PAGE->set_context($context);
     $content = $result['content'];
-    $html = is_array($content) && ($content['output_type'] ?? null) === 'lecture' ? lecture_cards::render($content) : '';
-    if ($html === '') {
+    $cards = is_array($content) && ($content['output_type'] ?? null) === 'lecture' ? lecture_cards::context($content) : [];
+    if (!$cards) {
         throw new moodle_exception('lecturecardsunavailable', 'local_pdfquiz');
     }
-    $result['lecturehtml'] = $html;
+    // Older clients still expect server-rendered HTML. New clients render the same template on restore.
+    if (optional_param('cardcontext', false, PARAM_BOOL)) {
+        $result['lecturecontext'] = $cards;
+    } else {
+        $result['lecturehtml'] = $OUTPUT->render_from_template('local_pdfquiz/lecture_cards', $cards);
+    }
     $result['extractedtext'] = (string)($ai['extracted_text'] ?? '');
 } else {
     $result += [

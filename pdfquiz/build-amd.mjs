@@ -8,13 +8,19 @@ const pluginRoot = path.dirname(fileURLToPath(import.meta.url));
 
 // 1. Build plugin AMD modules (amd/src/*.js -> amd/build/*.min.js).
 mkdirSync(path.join(pluginRoot, 'amd/build'), {recursive: true});
-for (const name of ['quizchooser', 'coursequiz', 'personalpdf', 'pdf_files', 'lecture_legacy', 'lecture_editor', 'lecture_practice', 'assessment_ui']) {
+for (const name of ['quizchooser', 'coursequiz', 'personalpdf', 'pdf_files', 'lecture_legacy', 'lecture_editor', 'lecture_practice', 'assessment_ui', 'drafts']) {
     const srcPath = path.join(pluginRoot, `amd/src/${name}.js`);
     const contents = readFileSync(srcPath, 'utf8')
         .replace('define([', `define('local_pdfquiz/${name}', [`);
     await build({
         stdin: {contents, sourcefile: `../amd/src/${name}.js`},
         outfile: path.join(pluginRoot, `amd/build/${name}.min.js`),
+        // Drafts is also imported as an ES module by the audio/record bundles.
+        ...(name === 'drafts' ? {
+            format: 'cjs',
+            banner: {js: "define('local_pdfquiz/drafts', ['module'], function(module) {"},
+            footer: {js: '});'},
+        } : {}),
         sourcemap: 'external',
         minify: true,
         target: 'es2022',

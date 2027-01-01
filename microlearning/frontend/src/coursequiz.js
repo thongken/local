@@ -13,6 +13,7 @@ import { confirmDownload, onReadyEvent } from './modelmanager.js';
 import { ProgressView } from './progress.js';
 import { DEFAULT_GEMINI_MODEL, SAMPLE_RATE } from './config.js';
 import { S } from './strings.js';
+import { Draft, checkAudioDraft, restoreAssessment, watchEditor } from '../../../pdfquiz/amd/src/drafts.js';
 
 const MODEL = 'onnx-community/whisper-base';
 const button = (label, fn, style = 'primary') => el('button', {type: 'button', class: `btn btn-${style}`, onclick: fn}, label);
@@ -84,7 +85,61 @@ class CourseQuiz {
       this.cancelTranscription();
     });
     this.render();
-    if (this.opts.kind === 'record') queueMicrotask(() => this.startMicMonitor());
+    this.draft = new Draft(opts, this.result, () => {
+      if (!this.busy && !this.editingLecture) this.resetAll();
+    });
+    this.ready = this.draft.restore((data, files) => this.restoreDraft(data, files), this.form).then(() => {
+      if (this.opts.kind === 'record' && !this.quizDraft && !this.draft.active && this.root.isConnected) return this.startMicMonitor();
+    });
+  }
+
+  // Moodle validates the original audio at publication time. A course resource
+  // only needs its id. Uploaded files and mic recordings must survive a reload.
+  saveDraft(editor) {
+    if (!this.quizDraft || !this.pendingQuiz || !this.draft.key) return;
+    const {duration, title, count, files, sourcefileid} = this.pendingQuiz;
+    this.draft.save({
+      title, duration, count, sourcefileid, content: this.quizDraft, editor,
+      parts: this.parts, transcript: this.transcript, elapsed: this.elapsed,
+      note: this.note.value, assessment: this.assessmentSelector.read(),
+      requestid: this.requestid, requestKey: this.requestKey, requestSignature: this.requestSignature,
+    }, files);
+  }
+
+  restoreDraft(data, files) {
+    const {title, duration, count, sourcefileid} = data;
+    checkAudioDraft(data, this.isLecture);
+    if (!Number.isSafeInteger(duration) || duration < 1 || !Number.isSafeInteger(count) || count < 1 ||
+        (data.elapsed != null && !Number.isFinite(data.elapsed)) ||
+        (!files.length && !sourcefileid && !data.requestid)) throw new Error('Incomplete audio draft');
+    this.title.value = title;
+    this.count.value = count;
+    this.note.value = data.note || '';
+    restoreAssessment(this.form, 'ml-course-assess', data.assessment);
+    if (this.opts.kind === 'record') {
+      this.setMicState('idle', 'Micro đang tắt');
+      this.recordStatus.textContent = 'Đã khôi phục bản ghi ' + duration + ' giây.';
+    } else if (sourcefileid) {
+      this.source.value = sourcefileid;
+      if (!this.source.value && !data.requestid) {
+        this.sourceMissing = true;
+        this.showError('Tệp audio trong khóa học không còn khả dụng. Bạn vẫn có thể xem bản nháp. Hãy khôi phục tệp rồi tải lại trang để lưu bài.');
+      }
+      this.source.dispatchEvent(new window.Event('change'));
+    } else {
+      this.file.after(el('div', {class: 'form-text'}, 'Tệp trong bản nháp: ' + files.map(file => file.name).join(', ')));
+    }
+    this.pendingQuiz = {title, duration, count, sourcefileid, files};
+    this.questionCount = count;
+    this.parts = data.parts;
+    this.transcript = data.transcript;
+    this.elapsed = data.elapsed;
+    this.requestid = data.requestid;
+    this.requestKey = data.requestKey;
+    this.requestSignature = data.requestSignature;
+    this.renderDraft('', true, data.content);
+    this.lock(false);
+    if (this.isLecture && data.editor) this.openLectureEditor(data.editor);
   }
 
   render() {
@@ -119,6 +174,7 @@ class CourseQuiz {
     ]));
     this.form.addEventListener('submit', event => { event.preventDefault(); this.run(); });
     mount(this.root, [this.form, this.error, this.progressHost, this.result]);
+    if (this.draft) this.result.before(this.draft.panel);
   }
 
   audioCard() {
@@ -366,16 +422,18 @@ class CourseQuiz {
 
   async prepare(files, duration, title, count, signal) {
     const fileSignatures = files.map(file => [file.name, file.size, file.lastModified]);
-    const signature = JSON.stringify([this.source?.value || '', fileSignatures, duration, title, count]);
+    const sourcefileid = this.pendingQuiz.sourcefileid;
+    const signature = JSON.stringify([sourcefileid || '', fileSignatures, duration, title, count]);
     if (this.requestSignature !== signature) {
       this.requestSignature = signature;
       this.requestKey = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+      this.saveDraft();
     }
     const data = new FormData();
     Object.entries({courseid: this.opts.courseid, section: this.opts.section, beforemod: this.opts.beforemod,
       kind: this.opts.kind, title, questioncount: count, durationsec: duration, requestkey: this.requestKey,
-      sourcefileid: this.source?.value || 0, sesskey: this.opts.sesskey}).forEach(([key, value]) => data.append(key, value));
-    if (!this.source?.value) {
+      sourcefileid: sourcefileid || 0, sesskey: this.opts.sesskey}).forEach(([key, value]) => data.append(key, value));
+    if (!sourcefileid) {
       data.append('filecount', files.length);
       const field = files.length === 1 ? 'source' : 'source[]';
       files.forEach(file => data.append(field, file));
@@ -448,7 +506,8 @@ class CourseQuiz {
       this.parts = planQuizParts(groupParts(items), count);
       this.transcript = fullTranscript(items);
       this.questionCount = count;
-      this.pendingQuiz = {files, duration, title, count};
+      const sourcefileid = this.source?.value || '';
+      this.pendingQuiz = {files: sourcefileid ? [] : files, duration, title, count, sourcefileid};
       this.progress.setStep(this.isLecture ? 'Đang soạn bài giảng bằng Gemini' : S.stepGemini);
       const geminiStartedAt = performance.now();
       const generate = this.isLecture ? generateLecture : generateQuiz;
@@ -467,8 +526,16 @@ class CourseQuiz {
         parts: this.parts.length,
         questions: this.questionCount,
       });
-      this.quizDraft = generated.content;
-      this.renderDraft();
+      if (this.opts.kind === 'record') {
+        const recording = wavBlob(this.recordingBuffer.toSamples());
+        this.pendingQuiz.files = [new File([recording], 'recording.wav', {type: 'audio/wav', lastModified: 0})];
+        this.recordingBuffer.reset();
+        this.mic?.stop();
+        this.mic = null;
+        this.setMicState('idle', 'Micro đang tắt');
+        this.recordStatus.textContent = 'Đã ghi ' + duration + ' giây.';
+      }
+      this.renderDraft('', false, generated.content);
     } catch (error) {
       this.showError(error.name === 'AbortError' ? 'Đã hủy xử lý.' : error.message || String(error));
     } finally {
@@ -504,10 +571,8 @@ class CourseQuiz {
     this.elapsed = processingMs / 1000;
   }
 
-  renderDraft(notice = '') {
-    this.process.classList.add('d-none');
-    this.cancel.classList.add('d-none');
-    const draft = this.quizDraft;
+  renderDraft(notice = '', restoring = false, draft = this.quizDraft) {
+    checkAudioDraft({content: draft, parts: this.parts, title: this.pendingQuiz.title, transcript: this.transcript}, this.isLecture);
     const count = draft.segments.reduce((n, part) => n + (part.quiz?.length || 0), 0);
     const strings = this.lectureEditor?.strings;
     this.saveLabel = 'Lưu thành bài Trắc nghiệm Moodle (' + count + ')';
@@ -532,7 +597,7 @@ class CourseQuiz {
     });
     this.regenBtn2 = this.preview.submit;
     const incomplete = this.isLecture && draft.segments.some(seg => !seg.exercises?.length);
-    this.saveBtn2.disabled = incomplete;
+    this.saveBtn2.disabled = incomplete || !!this.sourceMissing;
     const segments = draft.segments.map((seg, index) => previewCard(segmentHeading(seg, index), [
       ...(this.isLecture ? previewLesson(seg, strings) : [el('p', {class: 'ml-lecture-text'}, seg.segment_summary)]),
       ...(seg.quiz || []).map((q, i) => previewQuestion(q, i, {verification: verifyBadge(q)})),
@@ -541,24 +606,32 @@ class CourseQuiz {
       incomplete ? el('p', {class: 'alert alert-warning'}, 'Có phần thiếu bài tập. Hãy tạo lại trước khi công bố.') : null,
       renderAssessmentSummaryNode(draft), verifyBanner(draft),
       previewSummary(draft.summary), ...segments]);
+    this.quizDraft = draft;
+    this.process.classList.add('d-none');
+    this.cancel.classList.add('d-none');
+    this.draft.discardButton.disabled = false;
+    if (!restoring) this.saveDraft();
     this.preview.panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   }
 
-  openLectureEditor() {
+  openLectureEditor(saved) {
     if (this.busy || this.editingLecture || this.created || !this.quizDraft) return;
     this.editingLecture = true;
+    this.draft.discardButton.disabled = true;
     this.showError('');
     const {editor, strings} = this.lectureEditor;
     const closeEditor = updated => {
-      if (updated) this.quizDraft = updated;
       this.editingLecture = false;
-      this.renderDraft(updated ? strings.lectureeditapplied : '');
+      this.draft.discardButton.disabled = false;
+      this.renderDraft(updated ? strings.lectureeditapplied : '', false, updated || this.quizDraft);
       this.editLectureBtn.focus();
     };
     editor.open(this.result, this.quizDraft, strings, closeEditor, () => closeEditor(), {requireLectureFields: true});
+    watchEditor(this.result, saved, edits => this.saveDraft(edits));
   }
 
   setDraftBusy(value, activeBtn, busyLabel) {
+    this.draft.discardButton.disabled = value;
     if (value) {
       this.activeControls = Array.from(this.result.querySelectorAll('button:enabled, input:enabled'));
       this.activeControls.forEach(control => { control.disabled = true; });
@@ -598,9 +671,7 @@ class CourseQuiz {
       if (!response.ok || !result.content) {
         throw new Error(result.message || result.error?.message || (typeof result.error === 'string' ? result.error : '') || 'Kiểm chéo không thành công.');
       }
-      this.quizDraft = result.content;
-      this.busy = false;
-      this.renderDraft('Đã kiểm chéo câu hỏi với nguồn audio.');
+      this.renderDraft('Đã kiểm chéo câu hỏi với nguồn audio.', false, result.content);
     } catch (error) {
       this.showError(error.message);
       this.setDraftBusy(false);
@@ -629,8 +700,7 @@ class CourseQuiz {
         onStage: label => this.progress.setStep(label),
         onRetry: attempt => this.progress.setStep(`Đang ${this.isLecture ? 'soạn bài giảng' : 'tạo câu hỏi'} (thử lại lần ${attempt})`)});
       signal.throwIfAborted();
-      this.quizDraft = generated.content;
-      this.renderDraft(previous ? 'AI đã cập nhật nội dung.' : 'Đã tạo lại nội dung.');
+      this.renderDraft(previous ? 'AI đã cập nhật nội dung.' : 'Đã tạo lại nội dung.', false, generated.content);
     } catch (error) {
       this.showError(error.name === 'AbortError' ? 'Đã hủy xử lý.' : error.message || String(error));
       this.setDraftBusy(false);
@@ -641,22 +711,18 @@ class CourseQuiz {
   }
 
   async saveToMoodle() {
-    if (this.busy || this.editingLecture || this.created || !this.quizDraft) return;
+    if (this.busy || this.editingLecture || this.created || !this.quizDraft || this.sourceMissing) return;
     this.busy = true; this.showError('');
     this.setDraftBusy(true, this.saveBtn2, this.isLecture ? 'Đang công bố…' : S.savingBtn);
     this.generated = {transcript: this.transcript, content: JSON.stringify(this.quizDraft)};
     try {
       if (!this.requestid) {
-        const {duration, title, count} = this.pendingQuiz;
-        let {files} = this.pendingQuiz;
-        if (!files.length) {
-          const file = new File([wavBlob(this.recordingBuffer.toSamples())], 'recording.wav', {type: 'audio/wav', lastModified: 0});
-          validateAudioFile(file, this.opts.maxFileBytes);
-          files = [file];
-        }
+        const {files, duration, title, count, sourcefileid} = this.pendingQuiz;
+        if (!sourcefileid) this.validateUploads(files);
         const prepared = await this.prepare(files, duration, title, count, new AbortController().signal);
         if (prepared.quiz) { this.showCreated(prepared.quiz); return; }
         this.requestid = prepared.requestid;
+        this.saveDraft();
       }
       await this.save();
     } catch (error) {
@@ -694,6 +760,9 @@ class CourseQuiz {
   }
 
   resetAll() {
+    this.draft.clear();
+    this.sourceMissing = false;
+    this.requestKey = null;
     this.editingLecture = false;
     this.quizDraft = null; this.parts = null; this.transcript = null; this.created = null;
     this.generated = null; this.requestid = null; this.requestSignature = null;
@@ -706,10 +775,14 @@ class CourseQuiz {
     if (this.mic) {
       this.setMicState('recording', 'Micro sẵn sàng');
       this.recordStatus.textContent = 'Nhấn “Bắt đầu ghi âm” khi bạn muốn ghi.';
+    } else if (this.opts.kind === 'record') {
+      this.setMicState('idle', 'Micro đang tắt');
+      this.recordStatus.textContent = 'Nhấn “Bắt đầu ghi âm” khi bạn muốn ghi.';
     }
   }
 
   showCreated(result) {
+    this.draft.clear();
     this.created = result; this.showError('');
     if (this.isLecture) {
       mount(this.result, el('div', {class: 'alert alert-success'}, [

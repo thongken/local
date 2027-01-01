@@ -12,7 +12,7 @@ defined('MOODLE_INTERNAL') || die();
  * module AMD "loader" se nap bo JS trong thu muc dist/.
  */
 function local_microlearning_render_tool(string $kind): void {
-    global $PAGE, $OUTPUT;
+    global $PAGE, $OUTPUT, $USER;
     if (!in_array($kind, ['audio', 'record'], true)) {
         throw new coding_exception('Invalid kind');
     }
@@ -31,6 +31,7 @@ function local_microlearning_render_tool(string $kind): void {
     $rev = file_exists($appfile) ? filemtime($appfile) : time();
     $haspractice = $islecture && class_exists(\local_pdfquiz\local\practice_progress::class);
     $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
+        'userid' => (int)$USER->id,
         'kind' => $kind,
         'outputType' => $islecture ? 'lecture' : 'quiz',
         'practiceEnabled' => $haspractice,

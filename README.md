@@ -517,6 +517,10 @@ Phân hệ này chạy **Whisper Web (ONNX Runtime WASM / WebGPU)** và **Silero
 
 ## 9. Hướng dẫn chạy thử từng chức năng trên giao diện
 
+**Tự lưu bản nháp** áp dụng cho quiz và bài giảng tạo từ PDF, audio hoặc ghi âm. Khi thấy **Đã tự lưu**, bạn có thể đóng trang. Đăng nhập lại bằng cùng tài khoản trên cùng trình duyệt và mở đúng công cụ, loại nội dung và vị trí trong khóa học để tiếp tục. Mở lại bản nháp không gọi AI. Mỗi vị trí chỉ giữ bản nháp mới nhất cho từng công cụ và loại nội dung.
+
+Trình duyệt lưu bản nháp trong IndexedDB, gồm cả tệp âm thanh giảng viên tải lên hoặc ghi trực tiếp để có thể công bố sau. Với audio có sẵn trong khóa học, bản nháp chỉ tham chiếu đến tệp gốc. Khi lưu thành công vào Moodle, lưu vào lịch sử hoặc chọn **Bỏ bản nháp**, trình duyệt xóa bản nháp tương ứng. Xóa dữ liệu trang web cũng làm mất bản nháp. Trên máy dùng chung, hãy lưu bài hoặc bỏ bản nháp trước khi rời máy.
+
 ### 9.1. Luồng dành cho Giảng viên (trong một khóa học)
 
 1. **Tạo Quiz hoặc Bài giảng từ PDF / Audio / Ghi âm trực tiếp:**

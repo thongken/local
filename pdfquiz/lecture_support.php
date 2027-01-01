@@ -66,6 +66,7 @@ $PAGE->set_title($title);
 $PAGE->set_heading($title);
 
 $PAGE->requires->js_call_amd('local_pdfquiz/personalpdf', 'init', [[
+    'userid' => (int)$USER->id,
     'outputType' => 'lecture',
     'processUrl' => (new moodle_url('/local/pdfquiz/process_pdf.php'))->out(false),
     'viewBaseUrl' => (new moodle_url('/local/pdfquiz/view.php'))->out(false),

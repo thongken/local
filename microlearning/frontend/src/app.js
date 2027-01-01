@@ -14,6 +14,7 @@ import { confirmDownload, onReadyEvent } from './modelmanager.js';
 import { ProgressView } from './progress.js';
 import { DEFAULT_GEMINI_MODEL, MAX_AUDIO_SEC, SAMPLE_RATE } from './config.js';
 import { callAjax } from './ajax.js';
+import { Draft, checkAudioDraft, restoreAssessment } from '../../../pdfquiz/amd/src/drafts.js';
 
 // Ưu tiên tốc độ: luôn dùng whisper-base (dù chạy GPU hay CPU), không dùng whisper-small.
 const STT_MODELS = { webgpu: 'onnx-community/whisper-base', wasm: 'onnx-community/whisper-base' };
@@ -37,7 +38,45 @@ class App {
     this.state = { parts: [], content: null, usage: null, durationSec: 0 };
     this.recordingBuffer = new RecordingBuffer(this.maxSeconds);
     this.render();
+    this.draft = new Draft(opts, this.resultHost, () => {
+      if (this.processBtn.disabled) return;
+      this.draft.clear();
+      this.state = {parts: [], content: null, usage: null, durationSec: 0};
+      clear(this.resultHost);
+      this.showError(null);
+    });
+    this.titleInput.addEventListener('input', () => {
+      const title = this.titleInput.value.trim();
+      if (!title || !this.state.content || !this.draft.active || this.processBtn.disabled) return;
+      this.state.title = title;
+      this.saveDraft();
+    });
+    this.ready = this.draft.restore(data => this.restoreDraft(data), this.form);
     if (this.kind === 'record') window.addEventListener('pagehide', () => this.stopRecording(false));
+  }
+
+  // History and AI refinement only need the transcript and segments, never the original audio.
+  saveDraft() {
+    const {parts, content, durationSec, title, transcript, device, sttElapsedSec} = this.state;
+    if (!content) return;
+    return this.draft.save({
+      parts, content, durationSec, title, transcript, device, sttElapsedSec,
+      model: this.geminiModel, assessment: this.assessmentSelector.read(),
+    });
+  }
+
+  async restoreDraft(data) {
+    const {parts, content, durationSec, title, transcript, device, sttElapsedSec} = data;
+    checkAudioDraft(data, this.isLecture);
+    if (!Number.isSafeInteger(durationSec) || durationSec < 1 ||
+        (sttElapsedSec != null && !Number.isFinite(sttElapsedSec))) throw new Error('Incomplete draft');
+    this.state = {parts, content, durationSec, title, transcript, device, sttElapsedSec};
+    this.titleInput.value = title;
+    if (Array.from(this.modelSelect.options).some(option => option.value === data.model)) {
+      this.modelSelect.value = this.geminiModel = data.model;
+    }
+    restoreAssessment(this.form, 'ml-app-assess', data.assessment);
+    await this.renderResult();
   }
 
   render() {
@@ -81,10 +120,10 @@ class App {
       this.isLecture ? S.lectureProcess : S.processBtn);
     this.cancelBtn = el('button', { class: 'btn btn-outline-secondary ms-2 d-none', onclick: () => this.onCancel() }, S.cancelBtn);
 
-    const form = el('div', {class: 'card shadow-sm mb-3'}, el('div', {class: 'card-body'}, [
+    this.form = el('div', {class: 'card shadow-sm mb-3'}, el('div', {class: 'card-body'}, [
       titleCard, this.assessmentSelector.node, sourceCard, keyCard, advanced, this.processBtn, this.cancelBtn,
     ]));
-    mount(this.root, [form, this.errorHost, this.progressHost, this.resultHost]);
+    mount(this.root, [this.form, this.errorHost, this.progressHost, this.resultHost]);
   }
 
   renderFileSource() {
@@ -176,14 +215,17 @@ class App {
     const apiKey = this.apiKeyInput.value.trim();
     const title = this.titleInput.value.trim();
     const files = this.kind === 'audio' ? Array.from(this.fileInput.files) : [];
-    this.geminiModel = this.modelSelect.value;
     if (!apiKey) return this.showError(S.errNoKey);
     if (this.kind === 'audio' && !files.length) return this.showError(S.errNoFile);
     if (this.kind === 'record' && !this.mic && !this.recordingBuffer.sampleCount) return this.showError(S.errNoRecording);
     if (!title) return this.showError(S.errNoTitle);
     this.keystore.set(apiKey, this.rememberBox.checked);
 
+    const previous = this.state;
+    const previousModel = this.geminiModel;
     this.processBtn.disabled = true;
+    this.draft.discardButton.disabled = true;
+    this.resultHost.inert = true;
     this.updateRecordingActions();
     try {
       await this.stopRecording();
@@ -195,7 +237,8 @@ class App {
       this.controller = new AbortController();
       const signal = this.controller.signal;
       this.cancelBtn.classList.remove('d-none');
-      clear(this.resultHost);
+      this.state = {title, parts: [], content: null};
+      this.geminiModel = this.modelSelect.value;
       const source = this.kind === 'audio'
         ? await decodeAudioBatch(files, {
           maxSeconds: this.maxSeconds, signal,
@@ -204,7 +247,6 @@ class App {
         : {chunks: [this.recordingBuffer.toSamples()], sampleCount: this.recordingBuffer.sampleCount};
       signal.throwIfAborted();
       this.state.durationSec = Math.max(1, Math.round(source.sampleCount / SAMPLE_RATE));
-      this.state.title = title;
 
       this.progress.setStep(S.stepDownload);
       const pipeline = new Pipeline({
@@ -243,6 +285,12 @@ class App {
     } finally {
       this.state.pipeline?.terminate();
       this.state.pipeline = null;
+      if (!this.state.content) {
+        this.state = previous;
+        this.geminiModel = previousModel;
+      }
+      this.resultHost.inert = false;
+      this.draft.discardButton.disabled = false;
       this.controller = null;
       this.processBtn.disabled = false;
       this.updateRecordingActions();
@@ -265,8 +313,15 @@ class App {
       onRetry: (n) => this.progress.setStep(`${step} (thử lại lần ${n})`),
     });
     this.controller?.signal.throwIfAborted();
-    this.state.content = content; this.state.usage = usage;
-    await this.renderResult(previous ? 'AI đã cập nhật nội dung.' : '');
+    const oldState = this.state;
+    this.state = {...oldState, content, usage};
+    try {
+      await this.renderResult(previous ? 'AI đã cập nhật nội dung.' : '');
+      this.saveDraft();
+    } catch (error) {
+      this.state = oldState;
+      throw error;
+    }
   }
 
   async withLoading(btn, loadingText, fn) {
@@ -274,6 +329,7 @@ class App {
     const controls = this.resultHost.querySelectorAll('button:enabled, input:enabled');
     const original = btn.textContent;
     this.processBtn.disabled = true;
+    this.draft.discardButton.disabled = true;
     this.updateRecordingActions();
     controls.forEach(control => { control.disabled = true; });
     btn.textContent = loadingText;
@@ -282,6 +338,7 @@ class App {
       await fn();
     } finally {
       this.processBtn.disabled = false;
+      this.draft.discardButton.disabled = false;
       this.updateRecordingActions();
       controls.forEach(control => { control.disabled = false; });
       btn.textContent = original;
@@ -344,6 +401,7 @@ class App {
 
   async saveItem(args) {
     const {id} = await callAjax('local_microlearning_save_item', args);
+    await this.draft.clear();
     const query = new URLSearchParams({id});
     if (args.outputtype === 'lecture') query.set('output', 'lecture');
     return {id, url: this.distUrl.replace(/\/dist\/$/, '/') + 'view.php?' + query};
@@ -358,10 +416,14 @@ class App {
     let pending;
     const save = () => {
       if (pending) return pending;
+      if (this.processBtn.disabled) return Promise.reject(new Error('Đang xử lý bài học.'));
+      this.processBtn.disabled = true;
+      this.draft.discardButton.disabled = true;
+      this.updateRecordingActions();
       button.disabled = true;
       button.textContent = S.savingBtn;
       clear(status);
-      pending = this.saveItem(args).then(item => {
+      pending = this.saveItem({...args, title: this.titleInput.value.trim() || args.title}).then(item => {
         mount(status, this.savedNotice(item.url));
         return item;
       }).catch(error => {
@@ -369,7 +431,12 @@ class App {
         button.disabled = false;
         mount(status, el('div', {class: 'alert alert-danger'}, errorText(error)));
         throw error;
-      }).finally(() => { button.textContent = S.saveBtn; });
+      }).finally(() => {
+        button.textContent = S.saveBtn;
+        this.processBtn.disabled = false;
+        this.draft.discardButton.disabled = false;
+        this.updateRecordingActions();
+      });
       return pending;
     };
     button.addEventListener('click', () => save().catch(() => {}));

@@ -18,6 +18,7 @@ $maxbytes = min(pdf_source::max_bytes(), get_max_upload_file_size($CFG->maxbytes
 $sources = pdf_source::user_choices();
 
 $PAGE->requires->js_call_amd('local_pdfquiz/personalpdf', 'init', [[
+    'userid' => (int)$USER->id,
     'processUrl' => (new moodle_url('/local/pdfquiz/process_pdf.php'))->out(false),
     'refineUrl' => (new moodle_url('/local/pdfquiz/refine_pdf.php'))->out(false),
     'viewBaseUrl' => (new moodle_url('/local/pdfquiz/view.php'))->out(false),

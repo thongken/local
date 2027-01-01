@@ -1,5 +1,6 @@
 /** Teacher course PDF-to-Quiz frontend controller with AI preview & refinement before saving to Moodle. */
-define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/pdf_files', 'local_pdfquiz/assessment_ui'], function(Ajax, Str, LectureEditor, PdfFiles, AssessmentUI) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/pdf_files', 'local_pdfquiz/assessment_ui',
+    'local_pdfquiz/drafts'], function(Ajax, Str, LectureEditor, PdfFiles, AssessmentUI, Drafts) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -18,7 +19,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
     function escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text == null ? '' : String(text);
-        return div.innerHTML;
+        return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
     }
 
     return {
@@ -52,7 +53,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             strKeys.forEach((k, i) => { S[k] = list[i]; });
 
             const sources = Array.isArray(cfg.sources) ? cfg.sources : [];
-            const savedKey = cfg.allowUserKey ? (window.localStorage.getItem(KEY_STORAGE) || '') : '';
+            const savedKey = cfg.allowUserKey ? (Drafts.rememberedKey(KEY_STORAGE)) : '';
 
             let pendingResult = null;
             let editingLecture = false;
@@ -171,6 +172,22 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             const submitBtn = root.querySelector('#pq-submit');
             const statusBox = root.querySelector('#pq-status');
             const resultBox = root.querySelector('#pq-result');
+            const draft = new Drafts.Draft(cfg, resultBox, () => {
+                if (busy || editingLecture) {
+                    return;
+                }
+                draft.clear();
+                pendingResult = null;
+                resultBox.replaceChildren();
+                statusBox.replaceChildren();
+            });
+
+            function setBusy(value) {
+                busy = value;
+                submitBtn.disabled = value;
+                draft.discardButton.disabled = value;
+                form.inert = resultBox.inert = value;
+            }
 
             function syncMode() {
                 const isCourse = modeCourse.checked;
@@ -210,6 +227,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             }
 
             function renderSuccess(quiz, meta) {
+                draft.clear();
+                pendingResult = null;
                 statusBox.innerHTML = `<div class="alert alert-success">
                     <h5 class="alert-heading mb-2">${escapeHtml(cfg.outputType === 'lecture' ? S.lecturecreated : S.quizcreated)}</h5>
                     <div class="d-flex flex-wrap gap-2 mt-2">
@@ -241,7 +260,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                 }
             }
 
-            function renderPreview(meta, refineNotice) {
+            function renderPreview(meta, refineNotice, restoring = false) {
                 const content = meta.content || {};
                 const rs = meta.routing_summary || {};
                 const sum = content.summary || {};
@@ -382,31 +401,32 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                 const saveMoodleBtn = resultBox.querySelector('#pq-save-moodle-btn');
                 saveMoodleBtn.addEventListener('click', () => saveQuizToMoodle());
                 const editLectureBtn = resultBox.querySelector('#pq-edit-lecture-btn');
-                editLectureBtn?.addEventListener('click', () => {
+                const openEditor = saved => {
                     if (busy || !pendingResult) {
                         return;
                     }
                     editingLecture = true;
+                    draft.discardButton.disabled = true;
                     submitBtn.disabled = true;
                     statusBox.replaceChildren();
                     const closeEditor = updated => {
-                        if (updated) {
-                            meta.content = updated;
-                        }
                         editingLecture = false;
+                        draft.discardButton.disabled = false;
                         submitBtn.disabled = false;
-                        renderPreview(meta, updated ? S.lectureeditapplied : refineNotice);
+                        renderPreview(updated ? {...meta, content: updated} : meta, updated ? S.lectureeditapplied : refineNotice);
                         resultBox.querySelector('#pq-edit-lecture-btn').focus();
                     };
                     LectureEditor.open(resultBox, content, S, closeEditor, () => closeEditor());
-                });
+                    Drafts.watchEditor(resultBox, saved, editor => draft.save({...meta, editor}));
+                };
+                editLectureBtn?.addEventListener('click', () => openEditor());
 
                 const verifyBtn = resultBox.querySelector('#pq-verify-btn');
                 verifyBtn.addEventListener('click', async() => {
                     if (busy || editingLecture || !pendingResult) {
                         return;
                     }
-                    busy = true;
+                    setBusy(true);
                     [verifyBtn, saveMoodleBtn, editLectureBtn].forEach(btn => { if (btn) { btn.disabled = true; } });
                     const status = resultBox.querySelector('#pq-refine-status');
                     status.innerHTML = `<div class="alert alert-info py-2 mb-0 pdfquiz-progress">
@@ -431,13 +451,14 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         if (!resp.ok || verified.error || verified.exception) {
                             throw new Error(verified.error || verified.message || ('HTTP ' + resp.status));
                         }
-                        pendingResult.content = verified.content;
+                        Drafts.checkContent(verified.content);
                         notice = S.verify_done.replace('{$a}', verified.processing_time_seconds || 0);
-                        busy = false;
-                        renderPreview(pendingResult, notice);
+                        setBusy(false);
+                        renderPreview({...pendingResult, content: verified.content}, notice);
                     } catch (err) {
-                        busy = false;
+                        setBusy(false);
                         [verifyBtn, saveMoodleBtn, editLectureBtn].forEach(btn => { if (btn) { btn.disabled = false; } });
+                        saveMoodleBtn.disabled = lectureMissingExercises;
                         status.innerHTML = `<div class="alert alert-danger py-2 mb-0">${escapeHtml(S.verify_failed)} ${escapeHtml((err && err.message) || '')}</div>`;
                     }
                 });
@@ -467,8 +488,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                     if (!pendingResult) {
                         return;
                     }
-                    busy = true;
-                    submitBtn.disabled = true;
+                    setBusy(true);
                     refineBtn.disabled = true;
                     saveMoodleBtn.disabled = true;
                     if (editLectureBtn) {
@@ -503,15 +523,14 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         if (!resp.ok || refined.error || refined.exception) {
                             throw new Error(refined.error || refined.message || ('HTTP ' + resp.status));
                         }
-                        pendingResult.content = refined.content;
+                        Drafts.checkContent(refined.content);
                         const notice = S.refinedsuccess.replace('{$a}', refined.processing_time_seconds || 0);
-                        renderPreview(pendingResult, notice);
+                        renderPreview({...pendingResult, content: refined.content}, notice);
                     } catch (err) {
                         const msg = (err && (err.message || err.error)) || 'Refinement failed.';
                         refineStatus.innerHTML = `<div class="alert alert-danger py-2 mb-0">${escapeHtml(msg)}</div>`;
                     } finally {
-                        busy = false;
-                        submitBtn.disabled = false;
+                        setBusy(false);
                         refineBtn.disabled = false;
                         saveMoodleBtn.disabled = lectureMissingExercises;
                         if (editLectureBtn) {
@@ -527,14 +546,22 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         handleRefine();
                     }
                 });
+                // Keep the last usable preview if a response fails validation or rendering.
+                pendingResult = meta;
+                if (!restoring) {
+                    draft.save(meta);
+                } else if (isLecture && meta.editor) {
+                    const {editor} = meta;
+                    delete meta.editor;
+                    openEditor(editor);
+                }
             }
 
             async function saveQuizToMoodle() {
                 if (!pendingResult || busy || editingLecture) {
                     return;
                 }
-                busy = true;
-                submitBtn.disabled = true;
+                setBusy(true);
                 const enabled = resultBox.querySelectorAll(
                     '#pq-save-moodle-btn:not(:disabled), #pq-edit-lecture-btn:not(:disabled), #pq-refine-btn:not(:disabled)',
                 );
@@ -551,13 +578,11 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         },
                     }])[0];
                     renderSuccess(quiz, pendingResult);
-                    pendingResult = null;
                 } catch (err) {
                     const msg = (err && (err.message || err.error)) || 'Failed to save Quiz in Moodle.';
                     showError(msg, true);
                 } finally {
-                    busy = false;
-                    submitBtn.disabled = false;
+                    setBusy(false);
                     enabled.forEach(button => { button.disabled = false; });
                 }
             }
@@ -567,20 +592,13 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                 if (busy || editingLecture || submitBtn.disabled) {
                     return;
                 }
-                resultBox.innerHTML = '';
-                pendingResult = null;
-
                 const title = titleEl.value.trim();
                 const count = countEl ? (parseInt(countEl.value, 10) || 5) : 3;
                 const isCourse = modeCourse.checked;
                 const apiKey = apiKeyEl ? apiKeyEl.value.trim() : '';
 
                 if (cfg.allowUserKey && rememberEl) {
-                    if (rememberEl.checked && apiKey) {
-                        window.localStorage.setItem(KEY_STORAGE, apiKey);
-                    } else {
-                        window.localStorage.removeItem(KEY_STORAGE);
-                    }
+                    Drafts.rememberedKey(KEY_STORAGE, rememberEl.checked ? apiKey : '');
                 }
 
                 if (!title) {
@@ -592,7 +610,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                     return;
                 }
 
-                submitBtn.disabled = true;
+                setBusy(true);
                 showLoading(S.processingpdf);
 
                 try {
@@ -647,15 +665,26 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         renderSuccess(data.quiz, data);
                         return;
                     }
-                    pendingResult = data;
-                    renderPreview(pendingResult, '');
+                    if (!Number.isSafeInteger(data.requestid) || data.requestid < 1) {
+                        throw new Error('Moodle chưa cấp mã lưu bài. Hãy thử tạo lại.');
+                    }
+                    const preview = Drafts.pdfPreview(data, title, form, 'pq', assess);
+                    renderPreview(preview, '');
                 } catch (err) {
                     const msg = (err && (err.message || err.error)) || 'PDF processing failed.';
-                    showError(msg, !!pendingResult);
+                    showError(msg, false);
                 } finally {
-                    submitBtn.disabled = false;
+                    setBusy(false);
                 }
             });
+
+            await draft.restore(data => {
+                if (!Number.isSafeInteger(data.requestid) || data.requestid < 1) {
+                    throw new Error('Missing PDF request');
+                }
+                Drafts.restorePdfForm(form, 'pq', data);
+                renderPreview(data, '', true);
+            }, form);
         }
     };
 });

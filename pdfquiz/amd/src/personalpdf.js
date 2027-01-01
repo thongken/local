@@ -1,5 +1,6 @@
 /** Personal PDF tools for practice quizzes and lesson cards. */
-define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lecture_practice', 'local_pdfquiz/assessment_ui'], function(Ajax, Str, PdfFiles, Practice, AssessmentUI) {
+define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lecture_practice', 'local_pdfquiz/assessment_ui',
+    'local_pdfquiz/drafts', 'core/templates'], function(Ajax, Str, PdfFiles, Practice, AssessmentUI, Drafts, Templates) {
     const KEY_STORAGE = 'local_pdfquiz_gemini_key';
     const QUICK_CHIPS = [
         'Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt',
@@ -39,7 +40,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
             strKeys.forEach((k, i) => { S[k] = list[i]; });
 
             const sources = Array.isArray(cfg.sources) ? cfg.sources : [];
-            const savedKey = cfg.allowUserKey ? (window.localStorage.getItem(KEY_STORAGE) || '') : '';
+            const savedKey = cfg.allowUserKey ? (Drafts.rememberedKey(KEY_STORAGE)) : '';
             let lastOutput = null;
 
             const sourceOptionsHtml = sources.length
@@ -154,6 +155,21 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
             const submitBtn = root.querySelector('#pp-submit');
             const statusBox = root.querySelector('#pp-status');
             const resultBox = root.querySelector('#pp-result');
+            const draft = new Drafts.Draft(cfg, resultBox, () => {
+                if (submitBtn.disabled) {
+                    return;
+                }
+                draft.clear();
+                lastOutput = null;
+                resultBox.replaceChildren();
+                statusBox.replaceChildren();
+            });
+
+            function setBusy(value) {
+                submitBtn.disabled = value;
+                draft.discardButton.disabled = value;
+                form.inert = value;
+            }
 
             function syncMode() {
                 const isCourse = modeCourse.checked;
@@ -182,13 +198,21 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                     if (pending) {
                         return pending;
                     }
+                    if (submitBtn.disabled) {
+                        return Promise.reject(new Error('Đang xử lý bài học.'));
+                    }
                     const args = getArgs();
                     if (!args) {
                         return;
                     }
+                    setBusy(true);
                     saveBtn.disabled = true;
                     saveMsg.replaceChildren();
-                    pending = Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0].then(res => {
+                    // Moodle core/ajax returns a jQuery Deferred without Promise.finally().
+                    pending = Promise.resolve().then(() =>
+                        Ajax.call([{methodname: 'local_pdfquiz_save_item', args}])[0]
+                    ).then(async res => {
+                        await draft.clear();
                         const query = new URLSearchParams({id: res.id});
                         if (args.outputtype === 'lecture') {
                             query.set('output', 'lecture');
@@ -205,11 +229,32 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         const msg = (err && (err.message || err.error)) || 'Could not save to history.';
                         saveMsg.innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(msg)}</div>`;
                         throw err;
-                    });
+                    }).finally(() => setBusy(false));
                     return pending;
                 };
                 saveBtn.addEventListener('click', () => save()?.catch(() => {}));
                 return save;
+            }
+
+            async function renderLecture(data) {
+                if (!data.lecturecontext?.sections?.length || data.content?.output_type !== 'lecture') {
+                    throw new Error(S.lecturecardsunavailable);
+                }
+                const {html} = await Templates.renderForPromise('local_pdfquiz/lecture_cards', data.lecturecontext);
+                resultBox.innerHTML = `
+                    <h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(data.title)}</h3>
+                    <div class="mb-3">
+                        <button type="button" id="pp-save-btn" class="btn btn-success">${escapeHtml(S.savehistory)}</button>
+                        <div class="form-text">${escapeHtml(S.practicedrafthelp)}</div>
+                        <div id="pp-save-msg" class="mt-2" role="status"></div>
+                    </div>
+                    ${html}`;
+                const saveDraft = bindHistorySave(() => ({
+                    title: data.title, extractedtext: data.extractedtext, content: JSON.stringify(data.content),
+                    pagecount: data.pagecount, outputtype: 'lecture',
+                }));
+                await Practice.enhance(resultBox, {source: 'pdf', saveDraft});
+                resultBox.querySelector('h3').focus();
             }
 
             function renderResult(data, title, refineNotice) {
@@ -313,9 +358,10 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         refineInput.focus();
                         return;
                     }
-                    if (!lastOutput) {
+                    if (submitBtn.disabled || !lastOutput) {
                         return;
                     }
+                    setBusy(true);
                     refineBtn.disabled = true;
                     refineStatus.innerHTML = `<div class="alert alert-info py-2 mb-0 pdfquiz-progress">
                         <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
@@ -344,14 +390,18 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         if (!resp.ok || refined.error || refined.exception) {
                             throw new Error(refined.error || refined.message || ('HTTP ' + resp.status));
                         }
-                        lastOutput.content = refined.content;
-                        data.content = refined.content;
+                        Drafts.checkContent(refined.content);
+                        const preview = {...data, content: refined.content};
                         const notice = S.refinedsuccess.replace('{$a}', refined.processing_time_seconds || 0);
-                        renderResult(data, title, notice);
+                        renderResult(preview, title, notice);
+                        lastOutput = preview;
+                        draft.save(preview);
                     } catch (err) {
                         refineBtn.disabled = false;
                         const msg = (err && (err.message || err.error)) || 'Refinement failed.';
                         refineStatus.innerHTML = `<div class="alert alert-danger py-2 mb-0">${escapeHtml(msg)}</div>`;
+                    } finally {
+                        setBusy(false);
                     }
                 }
 
@@ -376,20 +426,13 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                 if (submitBtn.disabled) {
                     return;
                 }
-                resultBox.innerHTML = '';
-                lastOutput = null;
-
                 const title = titleEl?.value.trim() || '';
                 const count = countEl ? (parseInt(countEl.value, 10) || 5) : 3;
                 const isCourse = modeCourse.checked;
                 const apiKey = apiKeyEl ? apiKeyEl.value.trim() : '';
 
                 if (cfg.allowUserKey && rememberEl) {
-                    if (rememberEl.checked && apiKey) {
-                        window.localStorage.setItem(KEY_STORAGE, apiKey);
-                    } else {
-                        window.localStorage.removeItem(KEY_STORAGE);
-                    }
+                    Drafts.rememberedKey(KEY_STORAGE, rememberEl.checked ? apiKey : '');
                 }
 
                 if (titleEl && !title) {
@@ -401,7 +444,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                     return;
                 }
 
-                submitBtn.disabled = true;
+                setBusy(true);
+                resultBox.inert = true;
                 statusBox.innerHTML = `<div class="alert alert-info pdfquiz-progress">
                     <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
                     <span>${escapeHtml(S.processingpdf)}</span>
@@ -413,6 +457,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                     fd.append('questioncount', String(count));
                     if (isLecture) {
                         fd.append('outputtype', 'lecture');
+                        fd.append('cardcontext', '1');
                     }
                     if (isCourse) {
                         fd.append('sourcefileid', String(courseSelectEl.value));
@@ -451,43 +496,34 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/pdf_files', 'local_pdfquiz/lectu
                         throw new Error(data.error || data.message || ('HTTP ' + resp.status));
                     }
                     statusBox.innerHTML = '';
+                    const names = Array.isArray(data.source_names) ? data.source_names : [data.filename || ''];
+                    const heading = isLecture ? (PdfFiles.title(names) || S.lectureselfstudy) : title;
+                    const preview = Drafts.pdfPreview(data, heading, form, 'pp', assess);
                     if (isLecture) {
-                        if (!data.lecturehtml || data.content?.output_type !== 'lecture') {
-                            throw new Error(S.lecturecardsunavailable);
-                        }
-                        const names = Array.isArray(data.source_names) ? data.source_names : [data.filename || ''];
-                        const title = PdfFiles.title(names) || S.lectureselfstudy;
-                        const args = {
-                            title, extractedtext: data.extractedtext || '', content: JSON.stringify(data.content),
-                            pagecount: data.pagecount || 1, outputtype: 'lecture',
-                        };
-                        resultBox.innerHTML = `
-                            <h3 class="h5 mt-4 mb-3" tabindex="-1">${escapeHtml(title)}</h3>
-                            <div class="mb-3">
-                                <button type="button" id="pp-save-btn" class="btn btn-success">${escapeHtml(S.savehistory)}</button>
-                                <div class="form-text">${escapeHtml(S.practicedrafthelp)}</div>
-                                <div id="pp-save-msg" class="mt-2" role="status"></div>
-                            </div>
-                            ${data.lecturehtml}`;
-                        const saveDraft = bindHistorySave(() => args);
-                        await Practice.enhance(resultBox, {source: 'pdf', saveDraft});
-                        resultBox.querySelector('h3').focus();
-                        return;
+                        await renderLecture(preview);
+                    } else {
+                        renderResult(preview, heading, '');
                     }
-                    lastOutput = {
-                        title,
-                        extractedtext: data.extractedtext || '',
-                        content: data.content || {},
-                        pagecount: data.pagecount || 1,
-                    };
-                    renderResult(data, title, '');
+                    lastOutput = preview;
+                    draft.save(preview);
                 } catch (err) {
                     const msg = (err && (err.message || err.error)) || 'PDF processing failed.';
                     statusBox.innerHTML = `<div class="alert alert-danger">${escapeHtml(msg)}</div>`;
                 } finally {
-                    submitBtn.disabled = false;
+                    resultBox.inert = false;
+                    setBusy(false);
                 }
             });
+
+            await draft.restore(async data => {
+                Drafts.restorePdfForm(form, 'pp', data);
+                if (isLecture) {
+                    await renderLecture(data);
+                } else {
+                    renderResult(data, data.title, '');
+                }
+                lastOutput = data;
+            }, form);
         }
     };
 });

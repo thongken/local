@@ -29,6 +29,7 @@ $PAGE->set_heading(format_string($course->fullname));
 $PAGE->navbar->add(get_string($output === 'lecture' ? 'courselecture' : 'coursequiz', 'local_microlearning'));
 $PAGE->requires->css('/local/microlearning/dist/style.css');
 $PAGE->requires->js_call_amd('local_microlearning/loader', 'init', [[
+    'userid' => (int)$USER->id,
     'kind' => $kind,
     'distUrl' => (new moodle_url('/local/microlearning/dist/'))->out(false),
     'outputType' => $output,
