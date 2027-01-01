@@ -507,7 +507,12 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         fd.append('feedback', feedback);
                         fd.append('extractedtext', pendingResult.extractedtext);
                         fd.append('content', JSON.stringify(pendingResult.content));
-                        fd.append('questioncount', String(countEl ? (parseInt(countEl.value, 10) || 5) : 3));
+                        const existingTotalQ = (pendingResult.content?.segments || [])
+                            .reduce((total, seg) => total + (Array.isArray(seg?.quiz) ? seg.quiz.length : 0), 0);
+                        const refineCount = countEl
+                            ? (parseInt(countEl.value, 10) || 5)
+                            : Math.min(30, Math.max(1, existingTotalQ || 5));
+                        fd.append('questioncount', String(refineCount));
                         fd.append('outputtype', cfg.outputType || 'quiz');
                         if (modelEl.value.trim()) {
                             fd.append('model', modelEl.value.trim());

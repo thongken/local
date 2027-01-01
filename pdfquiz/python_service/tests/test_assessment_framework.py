@@ -363,12 +363,66 @@ class AssessmentFrameworkTest(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200, response.text)
         content = response.json()["content"]
+        self.assertEqual(content["output_type"], "lecture")
         self.assertEqual(content["segments"][0]["quiz"], [])
         self.assertEqual(content["segments"][1]["quiz"][0]["requested_slot"], 2)
         self.assertEqual(content["segments"][1]["lesson"]["title"], "Part 2")
         coverage = content["assessment_meta"]["blueprint_coverage"]
         self.assertEqual(coverage["requested_total"], 2)
         self.assertEqual(coverage["unmet_targets"][0]["reason"], "missing_question")
+
+    @patch.object(server, "refine_summary_and_quiz")
+    def test_lecture_refine_compacts_prompt_and_preserves_output_type_and_coverage(self, mock_refine):
+        question = {
+            "question": "What does encapsulation achieve?",
+            "options": ["Hides internal state", "Removes memory", "Disables typing", "Skips compilation"],
+            "correct_answer": "Hides internal state",
+            "explanation": "Encapsulation hides internal state behind a public interface.",
+            "bloom_level": "understand",
+            "skill_id": "S3",
+        }
+        sections = [
+            {
+                "page_start": i,
+                "page_end": i,
+                "segment_summary": f"Summary {i}",
+                "lesson": {"title": f"Lesson {i}", "teaching_text": "Long lesson text " * 200},
+                "exercises": [{"instruction": "Exercise " * 50}],
+                "quiz": [question, {**question, "question": f"Second question for section {i}?"}],
+            }
+            for i in range(1, 6)
+        ]
+        mock_refine.return_value = {
+            "summary": {"short_summary": "Updated summary", "main_points": ["Point 1"]},
+            "segments": [
+                {"page_start": i, "page_end": i, "segment_summary": f"Refined {i}", "quiz": [question]}
+                for i in range(1, 6)
+            ],
+        }
+        response = TestClient(server.app).post("/api/v1/refine-pdf", json={
+            "extracted_text": "Encapsulation hides internal state behind a public interface.",
+            "feedback": "Rewrite everything in English",
+            "num_questions": 3,
+            "api_key": "offline",
+            "output_type": "lecture",
+            "content": {
+                "output_type": "lecture",
+                "summary": {"short_summary": "", "main_points": []},
+                "coverage": {"page_start": 1, "page_end": 5, "page_count": 5, "covered_page_count": 5},
+                "segments": sections,
+                "assessment_meta": {"quality_check_enabled": False},
+            },
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()["content"]
+        self.assertEqual(body["output_type"], "lecture")
+        self.assertEqual(body["coverage"]["covered_page_count"], 5)
+        self.assertEqual(len(body["segments"]), 5)
+        self.assertTrue(all(len(seg["quiz"]) == 1 for seg in body["segments"]))
+        passed_content = mock_refine.call_args.kwargs["current_content"]
+        self.assertNotIn("lesson", passed_content["segments"][0])
+        self.assertNotIn("exercises", passed_content["segments"][0])
+        self.assertEqual(mock_refine.call_args.kwargs["num_questions"], 10)
 
     @patch("src.ai_router.call_text_llm")
     def test_review2_failed_recheck_and_truncated_source_never_force_pass(self, mock_llm):

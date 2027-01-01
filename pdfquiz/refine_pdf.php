@@ -12,9 +12,18 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 require_login();
 require_sesskey();
 
+$outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
+if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
+    throw new invalid_parameter_exception('Invalid output type.');
+}
+
 $courseid = optional_param('courseid', 0, PARAM_INT);
 if ($courseid > 0) {
-    quiz_access::course($courseid);
+    if ($outputtype === 'lecture') {
+        quiz_access::lecture_course($courseid);
+    } else {
+        quiz_access::course($courseid);
+    }
 } else {
     require_capability('local/pdfquiz:use', context_system::instance());
 }
@@ -31,10 +40,6 @@ if ($count < 1 || $count > 30) {
 }
 $model = trim(optional_param('model', '', PARAM_TEXT));
 $apikey = trim(optional_param('apikey', '', PARAM_RAW));
-$outputtype = optional_param('outputtype', 'quiz', PARAM_ALPHA);
-if (!in_array($outputtype, ['quiz', 'lecture'], true)) {
-    throw new invalid_parameter_exception('Invalid output type.');
-}
 
 $currentcontent = content_validator::decode($contentjson);
 if (!is_array($currentcontent)) {
@@ -51,10 +56,12 @@ $refined = pdf_client::refine_pdf($extractedtext, $currentcontent, $feedback, $c
 ]);
 
 $newcontent = $refined['content'] ?? null;
-$errors = content_validator::validate_content(is_array($newcontent) ? $newcontent : null);
+$errors = $outputtype === 'lecture'
+    ? content_validator::validate_lecture(is_array($newcontent) ? $newcontent : null)
+    : content_validator::validate_content(is_array($newcontent) ? $newcontent : null);
 if ($errors) {
     throw new moodle_exception('serviceerror', 'local_pdfquiz', '',
-        'Refined quiz failed validation: ' . implode(', ', array_slice($errors, 0, 5)));
+        'Refined ' . ($outputtype === 'lecture' ? 'lecture' : 'quiz') . ' failed validation: ' . implode(', ', array_slice($errors, 0, 5)));
 }
 
 header('Content-Type: application/json; charset=utf-8');

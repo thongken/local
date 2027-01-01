@@ -870,22 +870,46 @@ def _refine_blueprint(meta: dict, previous_segments: list, config: dict, count: 
 
 def _refine_summary_and_questions(req: RefineRequest, is_lecture: bool, effective_model: str,
                                   effective_key: str) -> tuple[dict, list[dict]]:
-    # Verification badges from a previous round are noise for the refining prompt.
+    # Strip heavy/noisy fields so current_json fits all segments without mid-JSON truncation.
+    orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
+    compact_segments = []
+    for seg in orig_segs:
+        if not isinstance(seg, dict):
+            continue
+        clean_quiz = [
+            {
+                k: v for k, v in q.items()
+                if k in (
+                    "question", "options", "correct_answer", "explanation",
+                    "option_explanations", "bloom_level", "skill_id", "cognitive_rationale",
+                )
+            }
+            for q in (seg.get("quiz") or [])
+            if isinstance(q, dict)
+        ]
+        seg_summary_text = str(seg.get("segment_summary") or "").strip()
+        compact_segments.append({
+            "page_start": seg.get("page_start", 1),
+            "page_end": seg.get("page_end", seg.get("page_start", 1)),
+            "segment_summary": seg_summary_text[:500] if is_lecture else seg_summary_text[:800],
+            "quiz": clean_quiz,
+        })
     prompt_content = {
-        **req.content,
-        "segments": [
-            {**seg, "quiz": [{k: v for k, v in q.items() if k != "verification"} for q in seg.get("quiz", []) if isinstance(q, dict)]}
-            if isinstance(seg, dict) and isinstance(seg.get("quiz"), list) else seg
-            for seg in (req.content.get("segments") or [])
-        ],
+        "summary": req.content.get("summary") if isinstance(req.content.get("summary"), dict) else {},
+        "segments": compact_segments,
     }
-    prompt_content.pop("verification", None)
+    existing_q_count = sum(len(seg["quiz"]) for seg in compact_segments)
+    effective_num_questions = (
+        min(30, max(req.num_questions, existing_q_count, len(compact_segments)))
+        if is_lecture and compact_segments
+        else req.num_questions
+    )
 
     raw = refine_summary_and_quiz(
         source_text=req.extracted_text,
         current_content=prompt_content,
         feedback=req.feedback,
-        num_questions=req.num_questions,
+        num_questions=effective_num_questions,
         model=effective_model,
         api_key=effective_key,
         lecture=is_lecture,
@@ -905,7 +929,6 @@ def _refine_summary_and_questions(req: RefineRequest, is_lecture: bool, effectiv
         main_points = [short_summary]
 
     raw_segs = raw.get("segments") if isinstance(raw.get("segments"), list) else []
-    orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
     if is_lecture and orig_segs:
         # Match the response to the original page ranges so a missing section does not shift later targets.
         revised_by_range = {(str(seg["page_start"]), str(seg.get("page_end") or seg["page_start"])): seg
@@ -1040,12 +1063,14 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
         )
     assessment_meta = summarize_assessment_meta(segments_out, refine_cfg, refine_gate, bp)
 
+    orig_coverage = req.content.get("coverage") if isinstance(req.content.get("coverage"), dict) else None
     return {
         "processing_time_seconds": round(time.time() - start_time, 2),
         "content": {
-            **({"output_type": "lecture", "coverage": req.content.get("coverage")} if full_vietnamese else {}),
+            "output_type": "lecture" if is_lecture else "quiz",
             "summary": summary,
             "segments": segments_out,
+            **({"coverage": orig_coverage} if orig_coverage else {}),
             "assessment_meta": assessment_meta,
             **({"verification": verification} if verification else {}),
         },

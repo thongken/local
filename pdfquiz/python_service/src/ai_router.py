@@ -836,7 +836,7 @@ CRITICAL INSTRUCTIONS:
 - Generate {num_questions} total multiple-choice questions across the segments (unless the user explicitly asked for a different number between 1 and 30).
 - Every question MUST have EXACTLY 4 distinct options (A, B, C, D), 1 correct answer key ("A", "B", "C", or "D"), a helpful explanation, "bloom_level" ("remember"|"understand"|"apply"|"analyze"|"evaluate"|"create"), "skill_id" ("S1".."S9"), and "cognitive_rationale".{option_rule}
 - Avoid "All of the above" / "None of the above" distractors.
-- Preserve page_start and page_end integers for each segment.
+- Preserve EVERY segment from CURRENT SUMMARY & QUIZ JSON with its exact page_start and page_end integers, and include at least 1 valid 4-option question in EVERY segment.
 - FOR MATH/PHYSICS EXERCISES WITHOUT PROVIDED SOLUTIONS: DO NOT attempt to calculate numerical answers yourself; focus on theory, formulas, or methods.
 - Describe math formulas in words. DO NOT use backslash (\\) characters inside JSON strings.
 - Output MUST be valid JSON ONLY (no markdown prose outside JSON).
@@ -882,20 +882,20 @@ def refine_summary_and_quiz(
     prompt = REFINE_PROMPT.format(
         feedback=feedback.strip()[:1000],
         source_text=source_text[:14000],
-        current_json=json.dumps(current_content, ensure_ascii=False)[:14000],
+        current_json=json.dumps(current_content, ensure_ascii=False)[:28000],
         num_questions=max(1, min(30, int(num_questions))),
         option_rule=option_rule,
         option_schema=option_schema,
     )
-    result = call_text_llm(prompt, model=model, api_key=api_key)
+    result = call_text_llm(prompt, model=model, api_key=api_key, json_output=True)
     if result.get("parse_error"):
         shorter_prompt = REFINE_PROMPT.format(
             feedback=feedback.strip()[:500],
             source_text=source_text[:8000],
-            current_json=json.dumps(current_content, ensure_ascii=False)[:8000],
+            current_json=json.dumps(current_content, ensure_ascii=False)[:16000],
             num_questions=max(1, min(15, int(num_questions))),
             option_rule=option_rule,
             option_schema=option_schema,
         )
-        result = call_text_llm(shorter_prompt, model=model, api_key=api_key)
+        result = call_text_llm(shorter_prompt, model=model, api_key=api_key, json_output=True)
     return result
