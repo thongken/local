@@ -132,11 +132,23 @@ for (const outputType of ['quiz', 'lecture']) {
       const lecture = outputType === 'lecture';
       let requests = 0;
       let practice;
+      const vietnamese = 'Viết toàn bộ bài giảng bằng tiếng Việt';
       globalThis.fetch = async (url, {body}) => {
         requests++;
         const label = url === '/refine' ? 'Refined' : url === '/verify' ? 'Verified' : 'Initial';
         if (!teacher && lecture) assert.equal(body.get('cardcontext'), '1');
         const result = content(outputType, label);
+        if (teacher && lecture && url === '/refine' && !api.invalid) {
+          assert.equal(body.get('feedback'), vietnamese);
+          assert.equal(body.get('outputtype'), 'lecture');
+          assert.equal(JSON.parse(body.get('content')).segments[0].lesson.teaching_text, 'Graphs have edges.');
+          const card = result.segments[0];
+          card.lesson.teaching_text = 'Đồ thị có cạnh.';
+          card.lesson.examples = [{title: 'Bản đồ', explanation: 'Mỗi thành phố là một đỉnh.'}];
+          card.exercises[0].instruction = 'Vẽ hai đỉnh.';
+          card.quiz[0].question = 'Đỉnh là gì?';
+        }
+        if (url === '/verify') result.segments = JSON.parse(body.get('content')).segments;
         if (api.invalid) {
           if (lecture) result.segments[0].lesson.examples = [null];
           else result.segments = [];
@@ -149,7 +161,8 @@ for (const outputType of ['quiz', 'lecture']) {
       async function open() {
         api.visit().id = teacher ? 'pdfquiz-course-app' : 'pdfquiz-personal-app';
         const modules = {
-          'core/ajax': api, 'core/str': {get_strings: async items => items.map(item => item.key)},
+          'core/ajax': api,
+          'core/str': {get_strings: async items => items.map(({key}) => key === 'lecturewritevietnamese' ? vietnamese : key)},
           'core/templates': {renderForPromise: async (template, data) => {
             assert.equal(template, 'local_pdfquiz/lecture_cards');
             return {html: '<article>' + data.sections[0].title + '</article>'};
@@ -172,7 +185,13 @@ for (const outputType of ['quiz', 'lecture']) {
       const saved = () => document.body.textContent.includes('Đã tự lưu');
       await until(saved);
       if (teacher || !lecture) {
-        field('refine-input').value = 'Review wording';
+        if (teacher && lecture) {
+          query('#pq-result .pdfquiz-chip').click();
+          assert.equal(field('refine-input').value, vietnamese);
+        } else {
+          assert.doesNotMatch(field('result').textContent, /Viết toàn bộ bài giảng/);
+          field('refine-input').value = 'Review wording';
+        }
         field('refine-btn').click();
         await until(() => saved() && field('result').textContent.includes('Refined'));
       }
@@ -187,7 +206,12 @@ for (const outputType of ['quiz', 'lecture']) {
       assert.equal(field('pagefrom').value, '2');
       assert.equal(field('apikey').value, '');
       assert.equal(field('file').files.length, 0);
-      if (teacher && lecture) await editAndReopen(open, () => field('edit-lecture-btn'), prefix + 'result');
+      if (teacher && lecture) {
+        for (const phrase of ['Đồ thị có cạnh.', 'Mỗi thành phố là một đỉnh.', 'Vẽ hai đỉnh.', 'Đỉnh là gì?']) {
+          assert.ok(field('result').textContent.includes(phrase));
+        }
+        await editAndReopen(open, () => field('edit-lecture-btn'), prefix + 'result');
+      }
       assert.equal(requests, teacher ? 3 : lecture ? 1 : 2);
       assert.equal(api.calls.length, 0);
       // A bad response must not replace the restored preview or its publication payload.
@@ -217,6 +241,7 @@ for (const outputType of ['quiz', 'lecture']) {
       const {methodname, args} = api.calls.at(-1);
       assert.equal(methodname, 'local_pdfquiz_' + (teacher ? 'create_' + outputType : 'save_item'));
       if (teacher) assert.equal(args.requestid, 45);
+      if (teacher && lecture) assert.equal(JSON.parse(args.content).segments[0].lesson.teaching_text, 'Đồ thị có cạnh.');
       assert.equal(args.pagecount, 7);
       assert.equal(JSON.parse(args.content).summary.short_summary,
         teacher ? (lecture ? 'Applied' : 'Verified') : (lecture ? 'Initial' : 'Refined'));

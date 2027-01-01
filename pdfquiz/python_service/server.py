@@ -58,6 +58,7 @@ from src.ai_router import (
     refine_summary_and_quiz,
     verify_and_repair_quiz_batch,
 )
+from src.lecture_revision import LectureRevisionError, requests_vietnamese_lecture, revise_lecture, reviewed_translation
 from src.verifier import (
     DEFAULT_VERIFY_MODEL,
     summarize as summarize_verification,
@@ -866,18 +867,8 @@ def _refine_blueprint(meta: dict, previous_segments: list, config: dict, count: 
     return plan
 
 
-@app.post("/api/v1/refine-pdf")
-def refine_pdf_endpoint(req: RefineRequest) -> dict:
-    effective_key = (req.api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
-    if not effective_key:
-        raise HTTPException(
-            status_code=400,
-            detail="Missing Gemini API key. Provide api_key in the form, Moodle Admin settings, or python_service/.env.",
-        )
-    effective_model = (req.model or "").strip() or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)
-    start_time = time.time()
-    is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
-
+def _refine_summary_and_questions(req: RefineRequest, is_lecture: bool, effective_model: str,
+                                  effective_key: str) -> tuple[dict, list[dict]]:
     # Verification badges from a previous round are noise for the refining prompt.
     prompt_content = {
         **req.content,
@@ -950,6 +941,31 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
             if isinstance(exercises, list) and exercises:
                 segment_out["exercises"] = exercises
         segments_out.append(segment_out)
+    return {"short_summary": short_summary, "main_points": main_points}, segments_out
+
+
+@app.post("/api/v1/refine-pdf")
+def refine_pdf_endpoint(req: RefineRequest) -> dict:
+    effective_key = (req.api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    if not effective_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing Gemini API key. Provide api_key in the form, Moodle Admin settings, or python_service/.env.",
+        )
+    effective_model = (req.model or "").strip() or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)
+    start_time = time.time()
+    is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
+    orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
+    full_vietnamese = is_lecture and requests_vietnamese_lecture(req.feedback)
+    if full_vietnamese:
+        try:
+            summary, segments_out = revise_lecture(req.content, req.feedback, effective_model, effective_key)
+        except LectureRevisionError as error:
+            raise HTTPException(status_code=502, detail=f"{error} Bản nháp cũ được giữ nguyên.") from error
+        except (KeyError, TypeError, AttributeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail="Bản nháp bài giảng thiếu dữ liệu để chỉnh sửa.") from error
+    else:
+        summary, segments_out = _refine_summary_and_questions(req, is_lecture, effective_model, effective_key)
 
     if not any(seg["quiz"] for seg in segments_out):
         raise HTTPException(status_code=502, detail="AI refinement produced no valid 4-option questions. Please retry.")
@@ -992,8 +1008,16 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
             questions=all_refined_qs,
             model=effective_model,
             api_key=effective_key,
-            user_message=req.feedback,
+            user_message=(
+                "The requested language is Vietnamese even if the original PDF is in English. "
+                "Assess clarity and write all repairs in Vietnamese. " + req.feedback
+                if full_vietnamese else req.feedback
+            ),
         )
+        if full_vietnamese:
+            if len(verified_qs) != len(all_refined_qs):
+                raise HTTPException(status_code=502, detail="AI rà soát thiếu câu hỏi. Bản nháp cũ được giữ nguyên.")
+            verified_qs = [reviewed_translation(q, checked) for q, checked in zip(all_refined_qs, verified_qs)]
         cursor = 0
         for seg in segments_out:
             cnt = len(seg.get("quiz", []))
@@ -1018,10 +1042,8 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
     return {
         "processing_time_seconds": round(time.time() - start_time, 2),
         "content": {
-            "summary": {
-                "short_summary": short_summary,
-                "main_points": main_points,
-            },
+            **({"output_type": "lecture", "coverage": req.content.get("coverage")} if full_vietnamese else {}),
+            "summary": summary,
             "segments": segments_out,
             "assessment_meta": assessment_meta,
             **({"verification": verification} if verification else {}),

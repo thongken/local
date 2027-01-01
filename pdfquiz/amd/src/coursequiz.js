@@ -46,7 +46,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                 'verify_banner', 'verify_samemodel', 'verify_pass', 'verify_fail', 'verify_unsure', 'verify_evidence',
             ];
             if (isLecture) {
-                strKeys.push('lecturepreviewheading', ...LectureEditor.stringKeys.filter(key => !strKeys.includes(key)));
+                strKeys.push('lecturepreviewheading', 'lecturerefineheading', 'lecturerefineplaceholder',
+                    'lecturerefining', 'lecturewritevietnamese', ...LectureEditor.stringKeys.filter(key => !strKeys.includes(key)));
             }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
@@ -353,7 +354,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                     ${vs.same_model_as_generator ? `<div class="small">${escapeHtml(S.verify_samemodel)}</div>` : ''}
                 </div>` : '';
 
-                const chipsHtml = QUICK_CHIPS.map(chip =>
+                const chips = isLecture ? [S.lecturewritevietnamese, ...QUICK_CHIPS.slice(1)] : QUICK_CHIPS;
+                const chipsHtml = chips.map(chip =>
                     `<button type="button" class="btn btn-outline-secondary btn-sm pdfquiz-chip" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`
                 ).join('');
 
@@ -374,11 +376,11 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                                 · Thời gian: ${meta.processing_time_seconds || 0}s
                             </p>
 
-                            <label class="form-label fw-bold mb-2" for="pq-refine-input">${escapeHtml(S.refineheading)}</label>
+                            <label class="form-label fw-bold mb-2" for="pq-refine-input">${escapeHtml(isLecture ? S.lecturerefineheading : S.refineheading)}</label>
                             <div class="d-flex flex-wrap gap-1 mb-2">${chipsHtml}</div>
                             <div class="input-group">
                                 <input type="text" id="pq-refine-input" class="form-control" maxlength="1000"
-                                       placeholder="${escapeHtml(S.refineplaceholder)}">
+                                       placeholder="${escapeHtml(isLecture ? S.lecturerefineplaceholder : S.refineplaceholder)}">
                                 <button type="button" id="pq-refine-btn" class="btn btn-primary">${escapeHtml(S.refinebutton)}</button>
                             </div>
                             <div id="pq-refine-status" class="mt-2">${refineNotice ? `<div class="alert alert-success py-2 mb-0">${escapeHtml(refineNotice)}</div>` : ''}</div>
@@ -496,7 +498,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                     }
                     refineStatus.innerHTML = `<div class="alert alert-info py-2 mb-0 pdfquiz-progress">
                         <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                        <span>${escapeHtml(S.refining)}</span>
+                        <span>${escapeHtml(isLecture ? S.lecturerefining : S.refining)}</span>
                     </div>`;
                     try {
                         const fd = new FormData();

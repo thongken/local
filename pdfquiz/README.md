@@ -33,6 +33,8 @@ Luồng PDF lecture xử lý toàn bộ khoảng trang đã chọn. Nội dung �
 
 Nếu một lần gọi Gemini cho bài tập bị rate limit, hệ thống dùng bài tập dự phòng dựa trên nội dung nguồn thay vì làm hỏng toàn bộ bài giảng.
 
+Trong bản xem trước, chọn **Viết toàn bộ bài giảng bằng tiếng Việt** rồi bấm **Chỉnh sửa bằng AI** để đổi cả tóm tắt, nội dung thẻ, ví dụ, bài tập, câu hỏi và lời giải. Thao tác này dùng bản nháp hiện tại, kể cả phần giảng viên đã sửa. Bài dài có thể cần nhiều lượt gọi AI. Nếu một lượt trả thiếu nội dung, hệ thống giữ bản nháp cũ.
+
 ### Kiểm chéo quiz bằng model thứ hai (chạy khi bấm nút)
 
 Ở màn hình review của giảng viên có nút **Kiểm chéo bằng AI**, dùng được cho cả quiz từ PDF lẫn quiz từ Audio/Record. Mặc định hệ thống **không** tự kiểm chéo để tiết kiệm token. Chỉ khi bấm nút, một model **khác** (cấu hình ở Verifier model) mới đọc lại tài liệu nguồn và chấm từng câu:
