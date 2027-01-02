@@ -1,5 +1,6 @@
 """Unit tests for the CodeLit (09 Skills x 06 Bloom Levels) framework, 2-tier Quality Gate, and adaptive quiz endpoint."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -345,8 +346,8 @@ class AssessmentFrameworkTest(unittest.TestCase):
                 self.assertEqual(meta["blueprint_coverage"]["mismatched_target"], 1)
                 self.assertEqual(meta["blueprint_coverage"]["matched_target"], 0)
 
-    @patch.object(server, "refine_summary_and_quiz")
-    def test_lecture_refine_keeps_original_slots_when_a_section_is_missing(self, mock_refine):
+    @patch("src.ai_router.call_text_llm")
+    def test_lecture_refine_retries_a_missing_question_block_without_shifting_slots(self, llm):
         question = {"question": "What is the purpose of a stub?", "options": ["Fixed response", "Network call", "Live query", "Cleanup"],
                     "correct_answer": "Fixed response", "explanation": "A stub returns a predefined response.",
                     "bloom_level": "remember", "skill_id": "S1"}
@@ -354,7 +355,15 @@ class AssessmentFrameworkTest(unittest.TestCase):
         sections = [{"page_start": i, "page_end": i, "segment_summary": "Chapter", "lesson": {"title": f"Part {i}"},
                      "quiz": [question]} for i in (1, 2)]
         slots = [{"slot": i, "segment_index": i, "bloom_level": "remember", "skill_id": "S1"} for i in (1, 2)]
-        mock_refine.return_value = {"summary": summary, "segments": [sections[1]]}
+        def omit_first_quiz_then_retry(prompt, **kwargs):
+            result = json.loads(prompt.split("\nDỮ LIỆU:\n")[-1])
+            if llm.call_count == 1:
+                result.pop("card_1_quiz")
+            else:
+                self.assertEqual(list(result), ["card_1_quiz"])
+            return result
+
+        llm.side_effect = omit_first_quiz_then_retry
         response = TestClient(server.app).post("/api/v1/refine-pdf", json={"extracted_text": "A stub returns predefined data.",
             "feedback": "Clarify the example", "api_key": "offline", "output_type": "lecture",
             "content": {"summary": summary, "segments": sections, "assessment_meta": {
@@ -364,15 +373,16 @@ class AssessmentFrameworkTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         content = response.json()["content"]
         self.assertEqual(content["output_type"], "lecture")
-        self.assertEqual(content["segments"][0]["quiz"], [])
+        self.assertEqual(content["segments"][0]["quiz"][0]["requested_slot"], 1)
         self.assertEqual(content["segments"][1]["quiz"][0]["requested_slot"], 2)
         self.assertEqual(content["segments"][1]["lesson"]["title"], "Part 2")
         coverage = content["assessment_meta"]["blueprint_coverage"]
         self.assertEqual(coverage["requested_total"], 2)
-        self.assertEqual(coverage["unmet_targets"][0]["reason"], "missing_question")
+        self.assertEqual(coverage["unmet_count"], 2 - coverage["matched_target"])
+        self.assertNotIn("missing_question", [entry["reason"] for entry in coverage["unmet_targets"]])
 
-    @patch.object(server, "refine_summary_and_quiz")
-    def test_lecture_refine_compacts_prompt_and_preserves_output_type_and_coverage(self, mock_refine):
+    @patch("src.ai_router.call_text_llm")
+    def test_lecture_refine_preserves_card_contents_coverage_and_question_counts(self, llm):
         question = {
             "question": "What does encapsulation achieve?",
             "options": ["Hides internal state", "Removes memory", "Disables typing", "Skips compilation"],
@@ -392,13 +402,13 @@ class AssessmentFrameworkTest(unittest.TestCase):
             }
             for i in range(1, 6)
         ]
-        mock_refine.return_value = {
-            "summary": {"short_summary": "Updated summary", "main_points": ["Point 1"]},
-            "segments": [
-                {"page_start": i, "page_end": i, "segment_summary": f"Refined {i}", "quiz": [question]}
-                for i in range(1, 6)
-            ],
-        }
+        def update(prompt, **kwargs):
+            result = json.loads(prompt.split("\nDỮ LIỆU:\n")[-1])
+            if "summary" in result:
+                result["summary"] = {"short_summary": "Updated summary", "main_points": ["Point 1"]}
+            return result
+
+        llm.side_effect = update
         response = TestClient(server.app).post("/api/v1/refine-pdf", json={
             "extracted_text": "Encapsulation hides internal state behind a public interface.",
             "feedback": "Rewrite the summary and review questions in English",
@@ -418,11 +428,12 @@ class AssessmentFrameworkTest(unittest.TestCase):
         self.assertEqual(body["output_type"], "lecture")
         self.assertEqual(body["coverage"]["covered_page_count"], 5)
         self.assertEqual(len(body["segments"]), 5)
-        self.assertTrue(all(len(seg["quiz"]) == 1 for seg in body["segments"]))
-        passed_content = mock_refine.call_args.kwargs["current_content"]
-        self.assertNotIn("lesson", passed_content["segments"][0])
-        self.assertNotIn("exercises", passed_content["segments"][0])
-        self.assertEqual(mock_refine.call_args.kwargs["num_questions"], 10)
+        self.assertTrue(all(len(seg["quiz"]) == 2 for seg in body["segments"]))
+        for updated, original in zip(body["segments"], sections):
+            self.assertEqual(updated["lesson"]["title"], original["lesson"]["title"])
+            self.assertEqual(updated["lesson"]["teaching_text"], original["lesson"]["teaching_text"].strip())
+            self.assertEqual(updated["exercises"][0]["instruction"], original["exercises"][0]["instruction"].strip())
+        self.assertGreater(llm.call_count, 1)
 
     @patch("src.ai_router.call_text_llm")
     def test_review2_failed_recheck_and_truncated_source_never_force_pass(self, mock_llm):

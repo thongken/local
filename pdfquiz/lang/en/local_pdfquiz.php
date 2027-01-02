@@ -146,6 +146,7 @@ $string['refining'] = 'AI is revising the summary and quiz based on your request
 $string['refinedsuccess'] = 'Updated by AI in {$a}s.';
 $string['refineempty'] = 'Please enter your revision instruction for AI.';
 $string['lecturerefineheading'] = 'Ask AI to revise the lecture';
+$string['lecturefeedbacktoolong'] = 'Shorten the revision request to {$a} characters or fewer.';
 $string['lecturerefineplaceholder'] = 'E.g., Rewrite the entire lecture in Vietnamese, including examples, exercises and questions.';
 $string['lecturerefining'] = 'AI is revising your lecture…';
 $string['lecturewritevietnamese'] = 'Rewrite the entire lecture in Vietnamese';

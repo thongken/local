@@ -7,6 +7,8 @@ defined('MOODLE_INTERNAL') || die();
  * HTTP client communicating with the Process-PDF Python FastAPI service.
  */
 class pdf_client {
+    public const MAX_LECTURE_FEEDBACK = 6000;
+
     public static function base_url(): string {
         $url = trim((string)get_config('local_pdfquiz', 'serviceurl'));
         if ($url === '') {
@@ -257,7 +259,7 @@ class pdf_client {
     }
 
     /**
-     * Refine an already-generated summary & quiz using natural-language user feedback.
+     * Revise a generated PDF lecture or quiz using natural-language feedback.
      */
     public static function refine_pdf(
         string $extractedtext,
@@ -274,6 +276,7 @@ class pdf_client {
         if ($model === '') {
             $model = self::default_model();
         }
+        $islecture = ($options['output_type'] ?? 'quiz') === 'lecture';
         $payload = [
             'extracted_text' => $extractedtext,
             'content' => $content,
@@ -281,8 +284,11 @@ class pdf_client {
             'num_questions' => max(1, min(30, $numquestions)),
             'model' => $model,
             'api_key' => $apikey,
-            'output_type' => (($options['output_type'] ?? 'quiz') === 'lecture') ? 'lecture' : 'quiz',
+            'output_type' => $islecture ? 'lecture' : 'quiz',
         ] + self::verify_fields();
+        if ($islecture) {
+            $payload['timeout_seconds'] = self::timeout();
+        }
         $ch = curl_init(self::base_url() . '/api/v1/refine-pdf');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,

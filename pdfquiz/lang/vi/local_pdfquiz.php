@@ -150,6 +150,7 @@ $string['refining'] = 'AI đang chỉnh sửa lại tóm tắt và câu hỏi th
 $string['refinedsuccess'] = 'AI đã cập nhật xong trong {$a} giây.';
 $string['refineempty'] = 'Hãy nhập yêu cầu chỉnh sửa cho AI.';
 $string['lecturerefineheading'] = 'Yêu cầu AI chỉnh sửa bài giảng';
+$string['lecturefeedbacktoolong'] = 'Hãy rút gọn yêu cầu chỉnh sửa còn tối đa {$a} ký tự.';
 $string['lecturerefineplaceholder'] = 'Ví dụ: Viết lại toàn bộ bài giảng, ví dụ, bài tập và câu hỏi bằng tiếng Việt.';
 $string['lecturerefining'] = 'AI đang chỉnh sửa bài giảng theo yêu cầu của bạn…';
 $string['lecturewritevietnamese'] = 'Viết toàn bộ bài giảng bằng tiếng Việt';

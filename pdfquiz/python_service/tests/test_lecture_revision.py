@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import server
-from src.lecture_revision import requests_whole_lecture
+from src.lecture_revision import MAX_LECTURE_FEEDBACK, _target_language
 
 
 def card(page):
@@ -86,7 +86,7 @@ class LectureRevisionTest(unittest.TestCase):
     def submit(self):
         return self.client.post("/api/v1/refine-pdf", json=self.request)
 
-    def test_request_scope(self):
+    def test_detects_language_at_end_of_combined_request(self):
         for feedback in (
             "Làm tất cả bằng tiếng Việt", "Làm lại tất cả bằng tiếng việt",
             "Viết toàn bộ bài giảng bằng tiếng Việt", "Dich tat ca sang tieng Viet",
@@ -94,20 +94,81 @@ class LectureRevisionTest(unittest.TestCase):
             "Hãy dùng tiếng Việt", "Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt",
             "Viết tất cả bằng tiếng Việt, giữ tên riêng", "Viet lai toan bo bang tieng Viet va giai thich chi tiet",
             "Việt hóa bài giảng và câu hỏi",
-            "Viết toàn bộ bài giảng bằng tiếng Tây Ban Nha", "Viết toàn bộ bằng tiếng Pháp",
-            "Translate the entire lecture into Spanish", "Rewrite everything in English",
-            "Dịch từ tiếng Việt sang tiếng Anh", "Viết lại toàn bộ bài giảng bằng tiếng Việt và giải thích ví dụ",
+            "Giải thích đáp án kỹ hơn; Làm câu hỏi chi tiết và khó hơn; Viết toàn bộ tóm tắt và câu hỏi bằng tiếng Việt",
+            "Viết tóm tắt dài và đầy đủ ý hơn, viết toàn bộ bằng tiếng Việt",
+            "Viết bằng tiếng Anh. Đổi lại toàn bộ bằng tiếng Việt",
         ):
             with self.subTest(feedback=feedback):
-                self.assertTrue(requests_whole_lecture(feedback))
-        for feedback in ("Chỉ sửa câu hỏi bằng tiếng Việt", "Sửa tóm tắt bằng tiếng Việt",
-                         "Không dịch sang tiếng Việt", "Giải thích kỹ hơn",
-                         "Viết hoa tiêu đề", "Chi dich cau hoi sang tieng Viet",
-                         "Viết tất cả các câu hỏi bằng tiếng Việt", "Translate all quiz questions into Vietnamese",
-                         "Chỉ sửa câu hỏi ôn tập của bài giảng bằng tiếng Tây Ban Nha",
+                self.assertEqual(_target_language(feedback), "Vietnamese")
+        self.assertEqual(_target_language("Dịch từ tiếng Việt sang tiếng Anh"), "English")
+        self.assertEqual(_target_language("Viết toàn bộ bài giảng bằng tiếng Tây Ban Nha"), "Spanish")
+        self.assertEqual(_target_language("Rewrite everything in English"), "English")
+        for feedback in ("Chỉ sửa câu hỏi bằng tiếng Việt", "Không dịch sang tiếng Việt",
+                         "Giải thích kỹ hơn", "Viết hoa tiêu đề", "Chi dich cau hoi sang tieng Viet",
                          "Rewrite only the summary in Spanish"):
             with self.subTest(feedback=feedback):
-                self.assertFalse(requests_whole_lecture(feedback))
+                self.assertIsNone(_target_language(feedback))
+
+    def test_long_multiline_feedback_reaches_every_batch_without_losing_final_language(self):
+        self.request["feedback"] = (
+            "Giải thích đáp án kỹ hơn và làm câu hỏi chi tiết hơn.\n" * 65
+            + "Viết tóm tắt dài và đầy đủ ý hơn, viết toàn bộ bằng tiếng Việt."
+        )
+        self.assertGreater(len(self.request["feedback"]), 2000)
+        self.request["content"]["segments"][1]["lesson"]["teaching_text"] *= 130
+        response = self.submit()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertGreater(self.llm.call_count, 1)
+        for call in self.llm.call_args_list:
+            self.assertIn(self.request["feedback"], call.args[0])
+            self.assertIn("Ngôn ngữ đích cho toàn bài: Vietnamese.", call.args[0])
+        last = response.json()["content"]["segments"][-1]
+        self.assertEqual(last["lesson"]["title"], "Đồ thị 4")
+        self.assertEqual(last["exercises"][0]["solution"], "Nối hai đỉnh.")
+        self.assertEqual(last["quiz"][0]["correct_answer"], "Nút")
+
+    def test_retries_only_the_mixed_language_block(self):
+        self.request["feedback"] = "Giải thích đáp án kỹ hơn; Viết toàn bộ bằng tiếng Việt"
+
+        def partially_translated(prompt, **kwargs):
+            result = translated(prompt, **kwargs)
+            if self.llm.call_count == 1:
+                result["card_2_exercises"][0]["solution"] = "This is the solution, as shown in the graph."
+            else:
+                self.assertEqual(list(result), ["card_2_exercises"])
+                self.assertIn("AI vẫn để một đoạn tiếng Anh", prompt)
+            return result
+
+        self.llm.side_effect = partially_translated
+        response = self.submit()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.llm.call_count, 2)
+        self.assertEqual(response.json()["content"]["segments"][1]["exercises"][0]["solution"], "Nối hai đỉnh.")
+
+    def test_truncated_response_is_retried_in_smaller_groups(self):
+        def truncated(prompt, **kwargs):
+            if self.llm.call_count == 1:
+                return {"parse_error": True, "truncated": True}
+            return translated(prompt, **kwargs)
+
+        self.llm.side_effect = truncated
+        response = self.submit()
+        self.assertEqual(response.status_code, 200, response.text)
+        before, left, right = [json.loads(call.args[0].split("\nDỮ LIỆU:\n")[-1]) for call in self.llm.call_args_list]
+        self.assertEqual({**left, **right}, before)
+        self.assertFalse(left.keys() & right.keys())
+
+    def test_feedback_limit_and_rate_limit_are_reported_without_replacing_draft(self):
+        self.request["feedback"] = "a" * (MAX_LECTURE_FEEDBACK + 1)
+        self.assertEqual(self.submit().status_code, 422)
+        self.llm.assert_not_called()
+        self.request["feedback"] = "Viết toàn bộ bằng tiếng Việt"
+        self.llm.side_effect = None
+        self.llm.return_value = {"error": "provider", "status": 429}
+        response = self.submit()
+        self.assertEqual(response.status_code, 429, response.text)
+        self.assertNotIn("content", response.json())
+        self.llm.assert_called_once()
 
     def test_translates_all_visible_fields_and_preserves_answer_positions_and_source(self):
         response = self.submit()
@@ -270,9 +331,13 @@ class LectureRevisionTest(unittest.TestCase):
         ):
             def broken(*args, **kwargs):
                 result = translated(*args, **kwargs)
-                defect(result)
+                if self.llm.call_count == 1:
+                    defect(result)
+                else:
+                    return {"parse_error": True}
                 return result
             self.llm.side_effect = broken
+            self.llm.reset_mock()
             response = self.submit()
             self.assertEqual(response.status_code, 502, response.text)
             self.assertNotIn("content", response.json())
@@ -294,8 +359,8 @@ class LectureRevisionTest(unittest.TestCase):
         response = self.submit()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(review.call_args.kwargs["questions"][0]["correct_answer"], "Nút")
-        self.assertIn(self.request["feedback"], review.call_args.kwargs["user_message"])
-        self.assertIn("language of the revised questions", review.call_args.kwargs["user_message"])
+        self.assertEqual(review.call_args.kwargs["user_message"], "")
+        self.assertGreater(review.call_args.kwargs["deadline"], 0)
         self.assertFalse(review.call_args.kwargs["allow_repair"])
 
     @patch.object(server, "verify_and_repair_quiz_batch", return_value=([], "ai_verified"))
@@ -322,7 +387,7 @@ class LectureRevisionTest(unittest.TestCase):
         self.assertIn("Cần duyệt", item["quality"]["issues"][-1])
 
     @patch.object(server, "refine_summary_and_quiz")
-    def test_quiz_and_scoped_lecture_requests_still_use_existing_refiner(self, refine):
+    def test_only_pdf_quiz_uses_the_summary_and_questions_refiner(self, refine):
         refine.return_value = copy.deepcopy(self.request["content"])
         self.request["num_questions"] = 4
         self.request["output_type"] = "quiz"
@@ -331,8 +396,18 @@ class LectureRevisionTest(unittest.TestCase):
         self.assertNotIn("lesson", response.json()["content"]["segments"][0])
         self.request["output_type"] = "lecture"
         self.request["feedback"] = "Chỉ sửa câu hỏi bằng tiếng Việt"
+
+        def scoped(prompt, **kwargs):
+            data = json.loads(prompt.split("\nDỮ LIỆU:\n")[-1])
+            revised = translated(prompt, **kwargs)
+            self.assertNotIn("Ngôn ngữ đích cho toàn bài:", prompt)
+            self.assertIn("trả nguyên văn các mục ngoài phạm vi", prompt)
+            return {key: revised[key] if key.endswith("_quiz") or key == "summary" else value for key, value in data.items()}
+
+        self.llm.side_effect = scoped
         response = self.submit()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["content"]["segments"][0]["lesson"]["title"], "Graphs 2")
-        self.assertEqual(refine.call_count, 2)
-        self.llm.assert_not_called()
+        self.assertEqual(response.json()["content"]["segments"][0]["quiz"][0]["question"], "Đâu là đỉnh?")
+        refine.assert_called_once()
+        self.llm.assert_called_once()

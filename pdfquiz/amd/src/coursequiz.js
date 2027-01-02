@@ -47,7 +47,8 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
             ];
             if (isLecture) {
                 strKeys.push('lecturepreviewheading', 'lecturerefineheading', 'lecturerefineplaceholder',
-                    'lecturerefining', 'lecturewritevietnamese', ...LectureEditor.stringKeys.filter(key => !strKeys.includes(key)));
+                    'lecturerefining', 'lecturewritevietnamese', 'lecturefeedbacktoolong',
+                    ...LectureEditor.stringKeys.filter(key => !strKeys.includes(key)));
             }
             const list = await Str.get_strings(strKeys.map(key => ({key, component: 'local_pdfquiz'})));
             const S = {};
@@ -355,6 +356,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                 </div>` : '';
 
                 const chips = isLecture ? [S.lecturewritevietnamese, ...QUICK_CHIPS.slice(1)] : QUICK_CHIPS;
+                const maxFeedback = cfg.maxFeedback || (isLecture ? 6000 : 1000);
                 const chipsHtml = chips.map(chip =>
                     `<button type="button" class="btn btn-outline-secondary btn-sm pdfquiz-chip" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`
                 ).join('');
@@ -379,8 +381,11 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                             <label class="form-label fw-bold mb-2" for="pq-refine-input">${escapeHtml(isLecture ? S.lecturerefineheading : S.refineheading)}</label>
                             <div class="d-flex flex-wrap gap-1 mb-2">${chipsHtml}</div>
                             <div class="input-group">
-                                <input type="text" id="pq-refine-input" class="form-control" maxlength="1000"
-                                       placeholder="${escapeHtml(isLecture ? S.lecturerefineplaceholder : S.refineplaceholder)}">
+                                ${isLecture
+                                    ? `<textarea id="pq-refine-input" class="form-control" rows="3"
+                                          placeholder="${escapeHtml(S.lecturerefineplaceholder)}"></textarea>`
+                                    : `<input type="text" id="pq-refine-input" class="form-control" maxlength="${maxFeedback}"
+                                          placeholder="${escapeHtml(S.refineplaceholder)}">`}
                                 <button type="button" id="pq-refine-btn" class="btn btn-primary">${escapeHtml(S.refinebutton)}</button>
                             </div>
                             <div id="pq-refine-status" class="mt-2">${refineNotice ? `<div class="alert alert-success py-2 mb-0">${escapeHtml(refineNotice)}</div>` : ''}</div>
@@ -487,6 +492,12 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
                         refineInput.focus();
                         return;
                     }
+                    if (isLecture && Array.from(feedback).length > maxFeedback) {
+                        const message = S.lecturefeedbacktoolong.replace('{$a}', maxFeedback);
+                        refineStatus.innerHTML = `<div class="alert alert-warning py-2 mb-0">${escapeHtml(message)}</div>`;
+                        refineInput.focus();
+                        return;
+                    }
                     if (!pendingResult) {
                         return;
                     }
@@ -548,7 +559,7 @@ define(['core/ajax', 'core/str', 'local_pdfquiz/lecture_editor', 'local_pdfquiz/
 
                 refineBtn.addEventListener('click', handleRefine);
                 refineInput.addEventListener('keydown', (ev) => {
-                    if (ev.key === 'Enter') {
+                    if (ev.key === 'Enter' && (!isLecture || ev.ctrlKey || ev.metaKey) && !ev.isComposing) {
                         ev.preventDefault();
                         handleRefine();
                     }

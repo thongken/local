@@ -28,9 +28,11 @@ if ($courseid > 0) {
     require_capability('local/pdfquiz:use', context_system::instance());
 }
 
-$feedback = trim(required_param('feedback', PARAM_TEXT));
-if ($feedback === '' || \core_text::strlen($feedback) > 1000) {
-    throw new invalid_parameter_exception('Feedback must be between 1 and 1000 characters.');
+$islecture = $outputtype === 'lecture';
+$feedback = trim(required_param('feedback', $islecture ? PARAM_RAW : PARAM_TEXT));
+$maxfeedback = $islecture ? pdf_client::MAX_LECTURE_FEEDBACK : 1000;
+if ($feedback === '' || \core_text::strlen($feedback) > $maxfeedback) {
+    throw new invalid_parameter_exception("Feedback must be between 1 and $maxfeedback characters.");
 }
 $extractedtext = required_param('extractedtext', PARAM_RAW);
 $contentjson = required_param('content', PARAM_RAW);

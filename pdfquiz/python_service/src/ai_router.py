@@ -287,28 +287,48 @@ def _parse_json_response(response_text: str) -> dict:
 
 
 def safe_litellm_call(model: str, messages: list, max_tokens: int, api_key: str = "", retry_count: int = 0,
-                      *, json_output: bool = False) -> dict:
+                      *, json_output: bool = False, deadline: float | None = None) -> dict:
     effective_key = (api_key or "").strip()
     if not effective_key and model.lower().startswith(("gemini/", "vertex_ai/")):
         # Only fall back to the Gemini key for Gemini models; other providers
         # (openai/, anthropic/...) read their own env vars through LiteLLM.
         effective_key = os.getenv("GEMINI_API_KEY", "").strip()
+    timeout = LLM_CALL_TIMEOUT if deadline is None else min(LLM_CALL_TIMEOUT, deadline - time.monotonic())
+    if deadline is not None and timeout <= 0:
+        return {"error": "timeout", "status": 504}
     try:
         kwargs = {
             "model": model,
             "messages": messages,
             "temperature": 0.3,
             "max_tokens": max_tokens,
-            "timeout": LLM_CALL_TIMEOUT,
+            "timeout": timeout,
             "drop_params": True,
         }
         if effective_key:
             kwargs["api_key"] = effective_key
         if json_output:
             kwargs["response_format"] = {"type": "json_object"}
+        if deadline is not None:
+            # Let the lecture editor decide whether to retry or shrink the batch.
+            kwargs["num_retries"] = 0
         response = litellm.completion(**kwargs)
+        if deadline is not None and response.choices[0].finish_reason in ("length", "max_tokens"):
+            return {"parse_error": True, "truncated": True}
         return _parse_json_response(response.choices[0].message.content)
     except Exception as e:
+        if deadline is not None:
+            # Return a status without passing provider data (which can include request details) to Moodle.
+            status = 504 if isinstance(e, (TimeoutError, litellm.Timeout)) else getattr(e, "status_code", 503)
+            failure = {"error": "provider", "status": status or 503}
+            if status == 429:
+                headers = getattr(getattr(e, "response", None), "headers", {}) or {}
+                hint = re.search(r"retry in\s+([\d.]+)s", str(e), re.I)
+                try:
+                    failure["retry_after"] = float(headers.get("Retry-After") or (hint[1] if hint else 0))
+                except ValueError:
+                    pass
+            return failure
         error_str = str(e).lower()
         if retry_count >= MAX_RETRIES:
             return {"error": f"Failed after {MAX_RETRIES} retries. Last error: {str(e)[:200]}"}
@@ -340,8 +360,9 @@ def safe_litellm_call(model: str, messages: list, max_tokens: int, api_key: str 
 
 
 def call_text_llm(prompt: str, model: str = TEXT_MODEL, max_tokens: int = MAX_OUTPUT_TOKENS, api_key: str = "",
-                  *, json_output: bool = False) -> dict:
-    return safe_litellm_call(model, [{"role": "user", "content": prompt}], max_tokens, api_key=api_key, json_output=json_output)
+                  *, json_output: bool = False, deadline: float | None = None) -> dict:
+    return safe_litellm_call(model, [{"role": "user", "content": prompt}], max_tokens, api_key=api_key,
+                             json_output=json_output, deadline=deadline)
 
 
 def call_verifier_llm(prompt: str, *, model: str, api_key: str, max_tokens: int,
@@ -667,6 +688,7 @@ def verify_and_repair_quiz_batch(
     user_message: str = "",
     segment_texts: dict[int, str] | None = None,
     allow_repair: bool = True,
+    deadline: float | None = None,
 ) -> tuple[list[dict], str]:
     """
     Step 6 Tier-2 AI Quality Review Gate (chunked calls for all questions).
@@ -683,6 +705,7 @@ def verify_and_repair_quiz_batch(
                 source_text, [q for q, has_source in zip(questions, valid) if has_source],
                 model=model, api_key=api_key, user_message=user_message, segment_texts=segment_texts,
                 allow_repair=allow_repair,
+                deadline=deadline,
             )
             known = iter(reviewed)
             return [next(known) if has_source else _reject_missing_source(q)
@@ -719,7 +742,13 @@ def verify_and_repair_quiz_batch(
             source_text=batch_source,
             questions_json=json.dumps(audit_payload, ensure_ascii=False),
         ) + _user_request_block(user_message)
-        raw = call_text_llm(prompt, model=model, max_tokens=6000, api_key=api_key)
+        if deadline is not None and not allow_repair:
+            prompt += ("\nAudit only: judge clarity in the language of the revised questions, even if the source "
+                       "uses a different language. Set revised_question to null for every review.")
+        if deadline is None:
+            raw = call_text_llm(prompt, model=model, max_tokens=6000, api_key=api_key)
+        else:
+            raw = call_text_llm(prompt, model=model, max_tokens=6000, api_key=api_key, deadline=deadline)
         reviews = _extract_verify_reviews(raw)
         if not reviews:
             for q in batch:
@@ -765,6 +794,7 @@ def verify_and_repair_quiz_batch(
             user_message=user_message,
             segment_texts=segment_texts,
             allow_repair=False,
+            deadline=deadline,
         )
         for idx_pos, global_i in enumerate(repaired_indices):
             updated_q = dict(rechecked[idx_pos])
@@ -875,7 +905,6 @@ def refine_summary_and_quiz(
     num_questions: int = 5,
     model: str = TEXT_MODEL,
     api_key: str = "",
-    lecture: bool = False,
 ) -> dict:
     option_rule = "\n- Explain why each choice is correct or incorrect in option_explanations, based on the source."
     option_schema = ',\n          "option_explanations": {"A": "Reason", "B": "Reason", "C": "Reason", "D": "Reason"}'

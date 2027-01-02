@@ -58,7 +58,7 @@ from src.ai_router import (
     refine_summary_and_quiz,
     verify_and_repair_quiz_batch,
 )
-from src.lecture_revision import LectureRevisionError, requests_whole_lecture, revise_lecture
+from src.lecture_revision import MAX_LECTURE_FEEDBACK, LectureRevisionError, revise_lecture
 from src.verifier import (
     DEFAULT_VERIFY_MODEL,
     VerificationBudget,
@@ -832,7 +832,7 @@ async def _write_pdf_input(files: list[MultipartFile], path: Path, max_bytes: in
 class RefineRequest(BaseModel):
     extracted_text: str = Field(..., min_length=1)
     content: dict
-    feedback: str = Field(..., min_length=1, max_length=1000)
+    feedback: str = Field(..., min_length=1, max_length=MAX_LECTURE_FEEDBACK)
     num_questions: int = Field(5, ge=1, le=30)
     model: str = ""
     api_key: str = ""
@@ -840,6 +840,7 @@ class RefineRequest(BaseModel):
     verify: int = 0
     verify_model: str = ""
     verify_api_key: str = ""
+    timeout_seconds: int = Field(300, ge=15)
 
 
 def _refine_blueprint(meta: dict, previous_segments: list, config: dict, count: int | None) -> list[dict]:
@@ -868,7 +869,7 @@ def _refine_blueprint(meta: dict, previous_segments: list, config: dict, count: 
     return plan
 
 
-def _refine_summary_and_questions(req: RefineRequest, is_lecture: bool, effective_model: str,
+def _refine_summary_and_questions(req: RefineRequest, effective_model: str,
                                   effective_key: str) -> tuple[dict, list[dict]]:
     # Strip heavy/noisy fields so current_json fits all segments without mid-JSON truncation.
     orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
@@ -891,28 +892,20 @@ def _refine_summary_and_questions(req: RefineRequest, is_lecture: bool, effectiv
         compact_segments.append({
             "page_start": seg.get("page_start", 1),
             "page_end": seg.get("page_end", seg.get("page_start", 1)),
-            "segment_summary": seg_summary_text[:500] if is_lecture else seg_summary_text[:800],
+            "segment_summary": seg_summary_text[:800],
             "quiz": clean_quiz,
         })
     prompt_content = {
         "summary": req.content.get("summary") if isinstance(req.content.get("summary"), dict) else {},
         "segments": compact_segments,
     }
-    existing_q_count = sum(len(seg["quiz"]) for seg in compact_segments)
-    effective_num_questions = (
-        min(30, max(req.num_questions, existing_q_count, len(compact_segments)))
-        if is_lecture and compact_segments
-        else req.num_questions
-    )
-
     raw = refine_summary_and_quiz(
         source_text=req.extracted_text,
         current_content=prompt_content,
         feedback=req.feedback,
-        num_questions=effective_num_questions,
+        num_questions=req.num_questions,
         model=effective_model,
         api_key=effective_key,
-        lecture=is_lecture,
     )
     if not isinstance(raw, dict) or raw.get("error") or raw.get("parse_error"):
         err_msg = (raw.get("error") if isinstance(raw, dict) else None) or "Invalid AI JSON response"
@@ -929,42 +922,23 @@ def _refine_summary_and_questions(req: RefineRequest, is_lecture: bool, effectiv
         main_points = [short_summary]
 
     raw_segs = raw.get("segments") if isinstance(raw.get("segments"), list) else []
-    if is_lecture and orig_segs:
-        # Match the response to the original page ranges so a missing section does not shift later targets.
-        revised_by_range = {(str(seg["page_start"]), str(seg.get("page_end") or seg["page_start"])): seg
-                            for seg in raw_segs if isinstance(seg, dict) and seg.get("page_start")}
-        if revised_by_range:
-            raw_segs = [revised_by_range.get((str(seg.get("page_start")), str(seg.get("page_end") or seg.get("page_start"))), {})
-                        if isinstance(seg, dict) else {} for seg in orig_segs]
-        elif len(raw_segs) != len(orig_segs):
-            raise HTTPException(status_code=502, detail="AI refinement did not preserve the lecture's page ranges.")
     segments_out = []
     for idx, seg in enumerate(raw_segs):
         if not isinstance(seg, dict):
             continue
-        qs = _normalize_quiz_items({"questions": seg.get("quiz", [])}, lecture=is_lecture)
-        if not qs and not is_lecture:
+        qs = _normalize_quiz_items({"questions": seg.get("quiz", [])})
+        if not qs:
             continue
         orig_seg = orig_segs[idx] if idx < len(orig_segs) and isinstance(orig_segs[idx], dict) else {}
         p_start = int(orig_seg.get("page_start") or seg.get("page_start") or 1)
         p_end = int(orig_seg.get("page_end") or seg.get("page_end") or p_start)
         seg_summary = str(seg.get("segment_summary") or orig_seg.get("segment_summary") or f"Trang {p_start}–{p_end}").strip()
-        segment_out = {
+        segments_out.append({
             "page_start": max(1, p_start),
             "page_end": max(1, p_end),
             "segment_summary": seg_summary,
             "quiz": qs,
-        }
-        if is_lecture:
-            # Refinement revises summary and quiz, so preserve the exercises
-            # already generated for the lecture instead of silently dropping them.
-            lesson = orig_seg.get("lesson", {}) if isinstance(orig_seg, dict) else {}
-            if isinstance(lesson, dict) and lesson:
-                segment_out["lesson"] = lesson
-            exercises = orig_seg.get("exercises", []) if isinstance(orig_seg, dict) else []
-            if isinstance(exercises, list) and exercises:
-                segment_out["exercises"] = exercises
-        segments_out.append(segment_out)
+        })
     return {"short_summary": short_summary, "main_points": main_points}, segments_out
 
 
@@ -979,17 +953,22 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
     effective_model = (req.model or "").strip() or os.getenv("PDFQUIZ_MODEL", TEXT_MODEL)
     start_time = time.time()
     is_lecture = (req.output_type or "quiz").strip().lower() == "lecture"
+    if not is_lecture and len(req.feedback) > 1000:
+        raise HTTPException(status_code=422, detail="Quiz feedback must be between 1 and 1000 characters.")
     orig_segs = req.content.get("segments") if isinstance(req.content.get("segments"), list) else []
-    full_revision = is_lecture and requests_whole_lecture(req.feedback)
-    if full_revision:
+    deadline = time.monotonic() + req.timeout_seconds - 5
+    if is_lecture:
         try:
-            summary, segments_out = revise_lecture(req.content, req.feedback, effective_model, effective_key)
+            summary, segments_out = revise_lecture(
+                req.content, req.feedback, effective_model, effective_key,
+                source_text=req.extracted_text, deadline=deadline,
+            )
         except LectureRevisionError as error:
-            raise HTTPException(status_code=502, detail=f"{error} Bản nháp cũ được giữ nguyên.") from error
+            raise HTTPException(status_code=error.status, detail=f"{error} Bản nháp cũ được giữ nguyên.") from error
         except (KeyError, TypeError, AttributeError, ValueError) as error:
             raise HTTPException(status_code=422, detail="Bản nháp bài giảng thiếu dữ liệu để chỉnh sửa.") from error
     else:
-        summary, segments_out = _refine_summary_and_questions(req, is_lecture, effective_model, effective_key)
+        summary, segments_out = _refine_summary_and_questions(req, effective_model, effective_key)
 
     if not any(seg["quiz"] for seg in segments_out):
         raise HTTPException(status_code=502, detail="AI refinement produced no valid 4-option questions. Please retry.")
@@ -1032,14 +1011,12 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
             questions=all_refined_qs,
             model=effective_model,
             api_key=effective_key,
-            user_message=(
-                "Judge clarity in the language of the revised questions even if the source is in a different language. "
-                + req.feedback if full_revision else req.feedback
-            ),
+            user_message="" if is_lecture else req.feedback,
             # Keep the revised wording and answer positions while recomputing quality metadata.
-            allow_repair=not full_revision,
+            allow_repair=not is_lecture,
+            **({"deadline": deadline} if is_lecture else {}),
         )
-        if full_revision and len(verified_qs) != len(all_refined_qs):
+        if is_lecture and len(verified_qs) != len(all_refined_qs):
             raise HTTPException(status_code=502, detail="AI rà soát thiếu câu hỏi. Bản nháp cũ được giữ nguyên.")
         cursor = 0
         for seg in segments_out:
@@ -1050,13 +1027,22 @@ def refine_pdf_endpoint(req: RefineRequest) -> dict:
     verification = None
     verifier = _verify_settings(req.verify, req.verify_model, req.verify_api_key, effective_key)
     if verifier:
+        budget = VerificationBudget(deadline=deadline)
         # Refinement keeps only the full extracted text, not the per-segment text,
         # so each segment is checked against the whole source (larger window).
         for segment in segments_out:
-            segment["quiz"], _ = verify_and_repair(
-                req.extracted_text, segment["quiz"], lambda _count: [],
-                model=verifier["model"], api_key=verifier["api_key"], source_limit=80000,
-            )
+            if is_lecture:
+                verdicts = verify_questions(
+                    req.extracted_text, segment["quiz"], model=verifier["model"], api_key=verifier["api_key"],
+                    source_limit=80000, budget=budget,
+                )
+                segment["quiz"] = [dict(question, verification=verdict)
+                                   for question, verdict in zip(segment["quiz"], verdicts, strict=True)]
+            else:
+                segment["quiz"], _ = verify_and_repair(
+                    req.extracted_text, segment["quiz"], lambda _count: [],
+                    model=verifier["model"], api_key=verifier["api_key"], source_limit=80000,
+                )
         verification = summarize_verification(
             [segment["quiz"] for segment in segments_out], verifier["model"], effective_model, 0,
         )

@@ -45,6 +45,7 @@ $PAGE->requires->js_call_amd('local_pdfquiz/coursequiz', 'init', [[
     'verifyUrl' => (new moodle_url('/local/pdfquiz/verify_quiz.php'))->out(false),
     'sesskey' => sesskey(),
     'outputType' => $outputtype,
+    'maxFeedback' => $islecture ? pdf_client::MAX_LECTURE_FEEDBACK : 1000,
 ]]);
 
 echo $OUTPUT->header();
